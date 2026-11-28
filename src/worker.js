@@ -3,7 +3,7 @@
 const SITE = "https://www.antigravityskills.org";
 const FILES = "https://files.antigravityskills.org/install";
 const DATA_UPDATED = "2026-11-26";
-const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.0.4" };
+const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.1.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const DATA_URL = "https://raw.githubusercontent.com/bodhi584/design-skills-mcp/main/data/design-skills.json";
@@ -622,6 +622,22 @@ const TOOLS = [
       html: { type: "string", description: "Full page or fragment." }, css: { type: "string", description: "Extra CSS (optional)." },
       url: { type: "string", description: "Public http(s) URL to fetch and lint instead of html." } } },
     annotations: { readOnlyHint: true, openWorldHint: true } },
+  { name: "lint_batch",
+    title: "Lint many pages at once (site audit, regression check)",
+    description: "Run lint_design on up to 40 public URLs in one call and get a summary table: score, error/warn counts and the error messages per page, plus totals and the most common rules. To check that a change did not break anything, pass the previous result's pages array as baseline: every page then lists the errors that are new and the ones that are gone, and no_new_errors tells you if the run is clean.",
+    inputSchema: { type: "object", properties: {
+      urls: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 40, description: "Public http(s) URLs, e.g. the home pages of all your sites." },
+      baseline: { type: "array", items: { type: "object" }, description: "Optional: the pages array from an earlier lint_batch result. Each page is compared with the same URL in it." } },
+      required: ["urls"] },
+    annotations: { readOnlyHint: true, openWorldHint: true } },
+  { name: "lint_compare",
+    title: "Compare two versions of a page (before / after)",
+    description: "Lint two versions of a page and return only what changed: score before and after, findings that are new, findings that are gone, and no_new_errors. Each side is a url, or html (with optional css). Use it after a redesign or a fix to prove nothing got worse, or to compare a draft with the live page.",
+    inputSchema: { type: "object", properties: {
+      before: { type: "object", description: "{ url } or { html, css }", properties: { url: { type: "string" }, html: { type: "string" }, css: { type: "string" } } },
+      after: { type: "object", description: "{ url } or { html, css }", properties: { url: { type: "string" }, html: { type: "string" }, css: { type: "string" } } } },
+      required: ["before", "after"] },
+    annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "check_contrast",
     title: "WCAG contrast for color pairs, with fixes",
     description: "Exact WCAG 2.x contrast ratios for up to 50 foreground/background pairs (hex, rgb(), hsl(), oklch(), alpha blended). Returns AA/AAA pass and, for failures, the nearest passing foreground color in the same hue.",
@@ -670,15 +686,60 @@ async function fetchForLint(u) {
   if (!/^https?:$/.test(url.protocol)) return { error: "Only http(s) URLs." };
   const r = await fetch(url.toString(), { headers: { "User-Agent": "DesignSkillsMCP-lint/2.0 (+https://www.antigravityskills.org/design-skills-mcp)", Accept: "text/html" }, redirect: "follow" });
   if (!r.ok) return { error: `Fetching the page returned HTTP ${r.status}.` };
-  let html = (await r.text()).slice(0, 400000); let css = "";
+  let html = (await r.text()).slice(0, 3000000); let css = "";
   const links = [...html.matchAll(/<link[^>]+rel=["']?stylesheet["']?[^>]*>/gi)].map(m => (m[0].match(/href=["']([^"']+)["']/i) || [])[1]).filter(Boolean).slice(0, 4);
   for (const h of links) { try { const cr = await fetch(new URL(h, url).toString()); if (cr.ok) css += "\n" + (await cr.text()).slice(0, 300000); } catch (e) {} }
   return { html, css, fetched: { page: url.toString(), stylesheets: links.length } };
+}
+const fkey = f => `${f.rule}: ${f.message}`;
+const normUrl = u => { try { const x = new URL(u); return (x.host.replace(/^www\./, "") + x.pathname.replace(/\/$/, "")).toLowerCase(); } catch { return String(u).toLowerCase(); } };
+async function mapLimit(items, n, fn) { const out = new Array(items.length); let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch (e) { out[k] = { error: String(e && e.message || e) }; } } })); return out; }
+async function lintSide(side) {
+  let input = side || {};
+  if (input.url && !input.html) { let f; try { f = await fetchForLint(input.url); } catch (e) { return { error: "Fetching failed: " + (e && e.message || e) }; } if (f.error) return { error: f.error }; input = { html: f.html, css: (f.css || "") + (side.css || "") }; }
+  if (!input.html && !input.css) return { error: "Give a url, or html (and css)." };
+  const r = lintDesign(input); return r.error ? { error: r.error } : r;
 }
 async function callTool(name, a = {}) {
   if (name === "design_direction") { const r = designDirection(a); return r.error ? toolErr(r.error) : ok({ ...r, ...footer }); }
   if (name === "check_contrast") { const r = checkContrast(a); return r.error ? toolErr(r.error) : ok(r); }
   if (name === "design_checklist") return ok(designChecklist(a));
+  if (name === "lint_batch") {
+    const urls = [...new Set((Array.isArray(a.urls) ? a.urls : []).map(u => String(u).trim()).filter(Boolean))];
+    if (!urls.length) return toolErr("Pass urls: an array of 1 to 40 public URLs.");
+    if (urls.length > 40) return toolErr("At most 40 URLs per call.");
+    const base = {}; (Array.isArray(a.baseline) ? a.baseline : []).forEach(p => { if (p && p.url) base[normUrl(p.url)] = p; });
+    const pages = await mapLimit(urls, 6, u => lintSide({ url: u }));
+    const rows = pages.map((r, i) => {
+      const row = { url: urls[i] };
+      if (r.error) return { ...row, fetch_error: r.error };
+      Object.assign(row, { score: r.score, error: r.counts.error, warn: r.counts.warn, tip: r.counts.tip, errors: r.findings.filter(f => f.severity === "error").map(fkey) });
+      const b = base[normUrl(urls[i])];
+      if (b && Array.isArray(b.errors)) { row.new_errors = row.errors.filter(k => !b.errors.includes(k)); row.fixed_errors = b.errors.filter(k => !row.errors.includes(k)); if (typeof b.score === "number") row.score_change = row.score - b.score; }
+      return row;
+    });
+    const ok_rows = rows.filter(r => !r.fetch_error), scores = ok_rows.map(r => r.score).sort((x, y) => x - y);
+    const rules = {}; ok_rows.forEach(r => r.errors.forEach(k => { const rule = k.split(":")[0]; rules[rule] = (rules[rule] || 0) + 1; }));
+    const summary = { pages: rows.length, fetched: ok_rows.length, failed: rows.length - ok_rows.length,
+      average_score: scores.length ? +(scores.reduce((x, y) => x + y, 0) / scores.length).toFixed(1) : null,
+      median_score: scores.length ? scores[Math.floor(scores.length / 2)] : null,
+      total_errors: ok_rows.reduce((x, r) => x + r.error, 0), pages_with_errors: ok_rows.filter(r => r.error).length,
+      top_error_rules: Object.entries(rules).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([rule, n]) => ({ rule, n })) };
+    if (Object.keys(base).length) { summary.new_errors = ok_rows.reduce((x, r) => x + (r.new_errors ? r.new_errors.length : 0), 0); summary.fixed_errors = ok_rows.reduce((x, r) => x + (r.fixed_errors ? r.fixed_errors.length : 0), 0); summary.no_new_errors = summary.new_errors === 0; }
+    rows.sort((x, y) => (x.fetch_error ? -1 : 0) - (y.fetch_error ? -1 : 0) || (x.score ?? 0) - (y.score ?? 0));
+    return ok({ summary, pages: rows, note: "Static check only (no rendering). Keep this result and pass pages as baseline next time to see new and fixed errors.", limits: "Up to 40 URLs; each page and up to 4 stylesheets are fetched." });
+  }
+  if (name === "lint_compare") {
+    if (!a.before || !a.after) return toolErr("Pass before and after, each { url } or { html, css }.");
+    const [b, f] = await Promise.all([lintSide(a.before), lintSide(a.after)]);
+    if (b.error) return toolErr("before: " + b.error); if (f.error) return toolErr("after: " + f.error);
+    const bk = new Map(b.findings.map(x => [x.severity + "|" + fkey(x), x])), fk = new Map(f.findings.map(x => [x.severity + "|" + fkey(x), x]));
+    const added = [...fk].filter(([k]) => !bk.has(k)).map(([, x]) => ({ severity: x.severity, rule: x.rule, message: x.message, fix: x.fix }));
+    const removed = [...bk].filter(([k]) => !fk.has(k)).map(([, x]) => ({ severity: x.severity, rule: x.rule, message: x.message }));
+    const sev = { error: 0, warn: 1, tip: 2 }; added.sort((x, y) => sev[x.severity] - sev[y.severity]); removed.sort((x, y) => sev[x.severity] - sev[y.severity]);
+    return ok({ score: { before: b.score, after: f.score, change: f.score - b.score }, counts: { before: b.counts, after: f.counts },
+      no_new_errors: !added.some(x => x.severity === "error"), new_findings: added, gone_findings: removed, unchanged: [...fk.keys()].filter(k => bk.has(k)).length });
+  }
   if (name === "lint_design") {
     let input = a, fetched = null;
     if (a.url && !a.html) { const f = await fetchForLint(a.url); if (f.error) return toolErr(f.error); input = { html: f.html, css: (f.css || "") + (a.css || "") }; fetched = f.fetched; }
@@ -740,7 +801,7 @@ async function rpc(msg, env, ctx) {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       track(env, "initialize", (params.clientInfo && params.clientInfo.name) || "");
       return res({ protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER,
-        instructions: "Design tools for coding agents. Workflow: 1) design_direction with a one-line brief to get tokens, fonts, layout and what to avoid; 2) build; 3) lint_design on the HTML (or url) and fix every error; 4) check_contrast for any new color pair. For installable design skills use get_design_pipeline / find_design_skills / get_skill. All tools are read-only." });
+        instructions: "Design tools for coding agents. Workflow: 1) design_direction with a one-line brief to get tokens, fonts, layout and what to avoid; 2) build; 3) lint_design on the HTML (or url) and fix every error; 4) check_contrast for any new color pair; 5) lint_batch to audit many pages (pass the last result as baseline to see new and fixed errors) and lint_compare to check a before/after pair. For installable design skills use get_design_pipeline / find_design_skills / get_skill. All tools are read-only." });
     }
     case "ping": return res({});
     case "tools/list": return res({ tools: TOOLS });

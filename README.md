@@ -16,6 +16,12 @@ The verdicts, test notes and safety reviews come from [antigravityskills.org](ht
 
 | Tool | What it returns |
 |---|---|
+| `design_direction` | Light and dark color tokens (all AA-checked), a font pair, radius and spacing as CSS variables, and patterns to avoid, from a one-line brief. |
+| `lint_design` | A 0 to 100 score and findings with fixes for one page (`url`, or `html` + `css`): labels, alt text, contrast incl. theme tokens, heading skips, focus, zoom, fonts, colors and common generated-page patterns. |
+| `lint_batch` | `lint_design` for up to 40 URLs in one call, with a summary (average and median score, total errors, most common rules). Pass the previous `pages` as `baseline` to get new and fixed errors per page and `no_new_errors`. |
+| `lint_compare` | Two versions of a page (`before` / `after`, each a `url` or `html`): score change, new findings, gone findings, `no_new_errors`. |
+| `check_contrast` | Contrast ratios for color pairs and a passing color when a pair fails. |
+| `design_checklist` | Before-build and pre-launch checklists. |
 | `find_design_skills` | The best skills for a task described in plain words, with our verdict, test result, safety flags and install guide. Optional filters: `offline`, `no_api_key`, `tested_only`, `instructions_only`. |
 | `get_design_pipeline` | An ordered skill combination for a goal, and why each step is there. |
 | `get_skill` | The full review of one skill, plus a ready-to-paste install prompt for Google Antigravity. |
