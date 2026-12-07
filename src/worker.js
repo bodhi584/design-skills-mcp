@@ -3,7 +3,7 @@
 const SITE = "https://www.antigravityskills.org";
 const FILES = "https://files.antigravityskills.org/install";
 const DATA_UPDATED = "2026-11-26";
-const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.1.0" };
+const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.2.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const DATA_URL = "https://raw.githubusercontent.com/bodhi584/design-skills-mcp/main/data/design-skills.json";
@@ -677,18 +677,56 @@ const TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false } },
 ];
 
-const footer = { library: SITE + "/design-skills-mcp", data_updated: DATA_UPDATED, note: "Verdicts and tests are by antigravityskills.org. Skill files are not redistributed; install from the source repo via the install guide." };
+const S = { type: "string" }, N = { type: "number" }, B = { type: "boolean" }, A = { type: "array" }, O = { type: "object" };
+const SN = { type: ["string", "null"] }, ON = { type: ["object", "null"] };
+const FOOT = { library: S, data_updated: S, note: S };
+const OUTPUT = {
+  design_direction: { brief: S, preset: S, preset_matched: B, tone: SN, brand_color: SN, palette: O, css_variables: S, typography: O, radius: O, density: S, layout: S, hero: S, avoid: A, starter_css: S, next_steps: A, ...FOOT },
+  lint_design: { fetched: O, score: N, counts: O, verdict: S, findings: A, stats: O, limits: S, more: S },
+  lint_batch: { summary: O, pages: A, note: S, limits: S, more: S },
+  lint_compare: { score: O, counts: O, no_new_errors: B, new_findings: A, gone_findings: A, unchanged: N, more: S },
+  check_contrast: { results: A, rule: S, more: S },
+  design_checklist: { stage: S, items: A, stages: A, more: S },
+  find_design_skills: { task: S, results: A, suggested_pipeline: ON, hint: S, ...FOOT },
+  get_design_pipeline: { pipeline: ON, available: A, other_pipelines: A, ...FOOT },
+  get_skill: { slug: S, name: S, what_it_does: S, our_verdict: SN, tested_by_us: S, safety_flags: A, review_page: S, agent_install_guide: S, source_repo: SN, install_prompt_for_antigravity: S, ...FOOT },
+  list_design_skills: { count: N, skills: A, pipelines: A, ...FOOT },
+};
+for (const t of TOOLS) t.outputSchema = { type: "object", properties: OUTPUT[t.name] };
+
+const PROMPTS = [
+  { name: "prelaunch_design_review", title: "Review a page before launch",
+    description: "Lint a page, fix every error, then check contrast and re-lint.",
+    arguments: [{ name: "page", description: "Public URL of the page, or a file path in your project.", required: true }],
+    text: a => `Review this page before launch: ${a.page}\n1. Call lint_design (url for a public page; otherwise pass the HTML and CSS).\n2. Fix every error, then the warnings that matter.\n3. Call check_contrast for every color pair you changed.\n4. Call lint_compare (before / after) and confirm no_new_errors.\nReport what you changed.` },
+  { name: "new_page_direction", title: "Design a new page from a brief",
+    description: "Get a design direction first, build to its tokens, then lint.",
+    arguments: [{ name: "brief", description: "One line: what the page is and who it is for.", required: true }],
+    text: a => `Design this page: ${a.brief}\n1. Call design_direction with this brief.\n2. Build using only the returned tokens, fonts and layout, and avoid what it lists.\n3. Call lint_design on the HTML and fix every error.` },
+];
+
+const MORE = SITE + "/design-skills-mcp?src=mcp";
+const footer = { library: MORE, data_updated: DATA_UPDATED, note: "Verdicts and tests are by antigravityskills.org. Skill files are not redistributed; install from the source repo via the install guide." };
 const ok = obj => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 1) }], structuredContent: obj });
 const toolErr = msg => ({ content: [{ type: "text", text: msg }], isError: true });
 
+// Read at most max bytes of a response, so a huge or endless body cannot tie up the Worker.
+async function readCapped(r, max) {
+  if (!r.body) return "";
+  const reader = r.body.getReader(), dec = new TextDecoder(); let out = "", n = 0;
+  while (n < max) { const { done, value } = await reader.read(); if (done) break; n += value.length; out += dec.decode(value, { stream: true }); }
+  if (n >= max) await reader.cancel().catch(() => {});
+  return out.slice(0, max);
+}
+const FETCH_MS = 10000;
 async function fetchForLint(u) {
   let url; try { url = new URL(u); } catch { return { error: "url is not a valid URL" }; }
   if (!/^https?:$/.test(url.protocol)) return { error: "Only http(s) URLs." };
-  const r = await fetch(url.toString(), { headers: { "User-Agent": "DesignSkillsMCP-lint/2.0 (+https://www.antigravityskills.org/design-skills-mcp)", Accept: "text/html" }, redirect: "follow" });
-  if (!r.ok) return { error: `Fetching the page returned HTTP ${r.status}.` };
-  let html = (await r.text()).slice(0, 3000000); let css = "";
+  const r = await fetch(url.toString(), { headers: { "User-Agent": "DesignSkillsMCP-lint/2.0 (+https://www.antigravityskills.org/design-skills-mcp)", Accept: "text/html" }, redirect: "follow", signal: AbortSignal.timeout(FETCH_MS) }).catch(e => ({ ok: false, status: 0, why: e && e.name === "TimeoutError" ? "timed out" : "failed" }));
+  if (!r.ok) return { error: r.why ? `Fetching the page ${r.why}.` : `Fetching the page returned HTTP ${r.status}.` };
+  let html; try { html = await readCapped(r, 3000000); } catch (e) { return { error: "Reading the page timed out or failed." }; } let css = "";
   const links = [...html.matchAll(/<link[^>]+rel=["']?stylesheet["']?[^>]*>/gi)].map(m => (m[0].match(/href=["']([^"']+)["']/i) || [])[1]).filter(Boolean).slice(0, 4);
-  for (const h of links) { try { const cr = await fetch(new URL(h, url).toString()); if (cr.ok) css += "\n" + (await cr.text()).slice(0, 300000); } catch (e) {} }
+  for (const h of links) { try { const cr = await fetch(new URL(h, url).toString(), { signal: AbortSignal.timeout(FETCH_MS) }); if (cr.ok) css += "\n" + await readCapped(cr, 300000); } catch (e) {} }
   return { html, css, fetched: { page: url.toString(), stylesheets: links.length } };
 }
 const fkey = f => `${f.rule}: ${f.message}`;
@@ -702,8 +740,8 @@ async function lintSide(side) {
 }
 async function callTool(name, a = {}) {
   if (name === "design_direction") { const r = designDirection(a); return r.error ? toolErr(r.error) : ok({ ...r, ...footer }); }
-  if (name === "check_contrast") { const r = checkContrast(a); return r.error ? toolErr(r.error) : ok(r); }
-  if (name === "design_checklist") return ok(designChecklist(a));
+  if (name === "check_contrast") { const r = checkContrast(a); return r.error ? toolErr(r.error) : ok({ ...r, more: MORE }); }
+  if (name === "design_checklist") return ok({ ...designChecklist(a), more: MORE });
   if (name === "lint_batch") {
     const urls = [...new Set((Array.isArray(a.urls) ? a.urls : []).map(u => String(u).trim()).filter(Boolean))];
     if (!urls.length) return toolErr("Pass urls: an array of 1 to 40 public URLs.");
@@ -727,7 +765,7 @@ async function callTool(name, a = {}) {
       top_error_rules: Object.entries(rules).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([rule, n]) => ({ rule, n })) };
     if (Object.keys(base).length) { summary.new_errors = ok_rows.reduce((x, r) => x + (r.new_errors ? r.new_errors.length : 0), 0); summary.fixed_errors = ok_rows.reduce((x, r) => x + (r.fixed_errors ? r.fixed_errors.length : 0), 0); summary.no_new_errors = summary.new_errors === 0; }
     rows.sort((x, y) => (x.fetch_error ? -1 : 0) - (y.fetch_error ? -1 : 0) || (x.score ?? 0) - (y.score ?? 0));
-    return ok({ summary, pages: rows, note: "Static check only (no rendering). Keep this result and pass pages as baseline next time to see new and fixed errors.", limits: "Up to 40 URLs; each page and up to 4 stylesheets are fetched." });
+    return ok({ summary, pages: rows, more: MORE, note: "Static check only (no rendering). Keep this result and pass pages as baseline next time to see new and fixed errors.", limits: "Up to 40 URLs; each page and up to 4 stylesheets are fetched." });
   }
   if (name === "lint_compare") {
     if (!a.before || !a.after) return toolErr("Pass before and after, each { url } or { html, css }.");
@@ -738,13 +776,13 @@ async function callTool(name, a = {}) {
     const removed = [...bk].filter(([k]) => !fk.has(k)).map(([, x]) => ({ severity: x.severity, rule: x.rule, message: x.message }));
     const sev = { error: 0, warn: 1, tip: 2 }; added.sort((x, y) => sev[x.severity] - sev[y.severity]); removed.sort((x, y) => sev[x.severity] - sev[y.severity]);
     return ok({ score: { before: b.score, after: f.score, change: f.score - b.score }, counts: { before: b.counts, after: f.counts },
-      no_new_errors: !added.some(x => x.severity === "error"), new_findings: added, gone_findings: removed, unchanged: [...fk.keys()].filter(k => bk.has(k)).length });
+      no_new_errors: !added.some(x => x.severity === "error"), new_findings: added, gone_findings: removed, unchanged: [...fk.keys()].filter(k => bk.has(k)).length, more: MORE });
   }
   if (name === "lint_design") {
     let input = a, fetched = null;
     if (a.url && !a.html) { const f = await fetchForLint(a.url); if (f.error) return toolErr(f.error); input = { html: f.html, css: (f.css || "") + (a.css || "") }; fetched = f.fetched; }
     const r = lintDesign(input); if (r.error) return toolErr(r.error);
-    return ok({ ...(fetched ? { fetched } : {}), ...r });
+    return ok({ ...(fetched ? { fetched } : {}), ...r, more: MORE });
   }
   if (name === "find_design_skills") {
     const task = String(a.task || "").slice(0, 500);
@@ -789,7 +827,16 @@ function matchPipeline(goal) {
   return best;
 }
 
-async function rpc(msg, env, ctx) {
+// Per-IP limits (Cloudflare rate limiting bindings; absent in local stdio and tests).
+async function overLimit(env, ip, name) {
+  if (!ip) return false;
+  try {
+    if (env.RL && !(await env.RL.limit({ key: ip })).success) return true;
+    if (name === "lint_batch" && env.RL_BATCH && !(await env.RL_BATCH.limit({ key: ip })).success) return true;
+  } catch (e) {}
+  return false;
+}
+async function rpc(msg, env, ctx, ip) {
   if (msg && (msg.method === "tools/call")) await loadSkills();
   const { id, method, params = {} } = msg || {};
   const res = r => ({ jsonrpc: "2.0", id, result: r });
@@ -800,19 +847,31 @@ async function rpc(msg, env, ctx) {
     case "initialize": {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       track(env, "initialize", (params.clientInfo && params.clientInfo.name) || "");
-      return res({ protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER,
+      return res({ protocolVersion: v, capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: SERVER,
         instructions: "Design tools for coding agents. Workflow: 1) design_direction with a one-line brief to get tokens, fonts, layout and what to avoid; 2) build; 3) lint_design on the HTML (or url) and fix every error; 4) check_contrast for any new color pair; 5) lint_batch to audit many pages (pass the last result as baseline to see new and fixed errors) and lint_compare to check a before/after pair. For installable design skills use get_design_pipeline / find_design_skills / get_skill. All tools are read-only." });
     }
     case "ping": return res({});
     case "tools/list": return res({ tools: TOOLS });
     case "tools/call": {
+      if (await overLimit(env, ip, params.name)) {
+        track(env, "rate_limited", String(params.name).slice(0, 60));
+        return res(toolErr("Rate limit reached (30 tool calls a minute, 5 of them lint_batch). Wait 60 seconds and try again."));
+      }
       const out = await callTool(params.name, params.arguments || {});
       if (!out) return err(-32602, `Unknown tool: ${params.name}`);
       track(env, params.name, JSON.stringify(params.arguments || {}).slice(0, 200));
       return res(out);
     }
     case "resources/list": return res({ resources: [] });
-    case "prompts/list": return res({ prompts: [] });
+    case "prompts/list": return res({ prompts: PROMPTS.map(({ text, ...p }) => p) });
+    case "prompts/get": {
+      const p = PROMPTS.find(x => x.name === params.name);
+      if (!p) return err(-32602, `Unknown prompt: ${params.name}`);
+      const a = params.arguments || {}, missing = p.arguments.find(x => x.required && !a[x.name]);
+      if (missing) return err(-32602, `Missing argument: ${missing.name}`);
+      track(env, "prompt:" + p.name, "");
+      return res({ description: p.description, messages: [{ role: "user", content: { type: "text", text: p.text(a) } }] });
+    }
     default: return err(-32601, `Method not found: ${method}`);
   }
 }
@@ -833,11 +892,13 @@ export default {
       if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
       let body;
       try { body = await req.json(); } catch { return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+      const ip = req.headers.get("cf-connecting-ip") || "";
       if (Array.isArray(body)) {
-        const out = (await Promise.all(body.map(m => rpc(m, env, ctx)))).filter(Boolean);
+        if (body.length > 20) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "At most 20 messages per batch." } }, 400);
+        const out = (await Promise.all(body.map(m => rpc(m, env, ctx, ip)))).filter(Boolean);
         return out.length ? json(out) : new Response(null, { status: 202, headers: CORS });
       }
-      const out = await rpc(body, env, ctx);
+      const out = await rpc(body, env, ctx, ip);
       return out ? json(out) : new Response(null, { status: 202, headers: CORS });
     }
     if (url.pathname === "/.well-known/mcp.json" || url.pathname === "/server.json") {

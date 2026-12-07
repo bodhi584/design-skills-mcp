@@ -25,4 +25,22 @@ ok(c.no_new_errors&&c.gone_findings.some(f=>f.rule==='input-label')&&c.score.cha
 const c2=(await call('lint_compare',{before:{url:'https://b.test/'},after:{html:'<!doctype html><html lang="en"><head><title>t</title><meta name="viewport" content="width=device-width"></head><body><main><h1>x</h1><input name="q"></main></body></html>'}})).structuredContent;
 ok(c2.no_new_errors===false&&c2.new_findings[0].severity==='error','compare catches new error');
 const bad=await call('lint_batch',{urls:[]}); ok(bad.isError,'empty urls rejected');
+// 2.2.0: return links, output schemas, prompts, per-IP limit
+const rpc=async (method,params,env={},headers={})=>(await (await worker.fetch(new Request('https://x/mcp',{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}),env,{})).json());
+const typeOf=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
+const samples={design_direction:[{product:'x app'}],lint_design:[{url:'https://b.test/'},{html:'<p>a</p>'}],lint_batch:[{urls:['https://b.test/']}],lint_compare:[{before:{html:'<p>a</p>'},after:{html:'<p>b</p>'}}],check_contrast:[{pairs:[{fg:'#000',bg:'#fff'}]}],design_checklist:[{}],find_design_skills:[{task:'landing page'},{task:'zzzz'}],get_design_pipeline:[{goal:'landing page'},{goal:'zzzz'}],get_skill:[{slug:'ui-ux-pro-max'}],list_design_skills:[{}]};
+for(const tool of list.result.tools){
+  ok(tool.outputSchema&&tool.outputSchema.type==='object','outputSchema '+tool.name);
+  for(const a of samples[tool.name]){ const sc=(await call(tool.name,a)).structuredContent;
+    const wrong=Object.entries(sc).filter(([k,v])=>{const d=tool.outputSchema.properties[k]; return d&&![].concat(d.type).includes(typeOf(v));}).map(([k])=>k);
+    ok(!wrong.length,tool.name+' types match schema: '+wrong);
+    ok(JSON.stringify(sc).includes('/design-skills-mcp?src=mcp'),tool.name+' carries return link'); }
+}
+ok(JSON.stringify(list).length<20000,'tools/list stays small: '+JSON.stringify(list).length);
+const pl=await rpc('prompts/list'); ok(pl.result.prompts.length===2&&!('text' in pl.result.prompts[0]),'prompts listed');
+const pg=await rpc('prompts/get',{name:'new_page_direction',arguments:{brief:'bakery'}}); ok(/design_direction/.test(pg.result.messages[0].content.text)&&/bakery/.test(pg.result.messages[0].content.text),'prompt get');
+ok((await rpc('prompts/get',{name:'new_page_direction'})).error,'prompt missing argument');
+const deny={RL:{limit:async()=>({success:false})}};
+const lim=await rpc('tools/call',{name:'check_contrast',arguments:{pairs:[{fg:'#000',bg:'#fff'}]}},deny,{'cf-connecting-ip':'1.2.3.4'}); ok(lim.result.isError&&/Rate limit/.test(lim.result.content[0].text),'over limit rejected');
+ok((await rpc('tools/list',undefined,deny,{'cf-connecting-ip':'1.2.3.4'})).result.tools.length===10,'listing not limited');
 console.log(`tools pass ${pass} fail ${fail}`); if(fail) process.exit(1);

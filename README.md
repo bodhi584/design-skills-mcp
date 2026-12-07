@@ -6,6 +6,7 @@ Free remote MCP server that lets your coding agent pick a **hand-tested UI/UX de
 
 - **Endpoint:** `https://mcp.antigravityskills.org/mcp` (Streamable HTTP)
 - **Auth:** none. Read-only. Free.
+- **Limits:** 30 tool calls a minute per IP, 5 of them `lint_batch`.
 - **Library:** 25 design skills (21 installed and run by us in Google Antigravity 2.0, 4 static code reviews) and 11 ordered skill pipelines
 - **Setup guide and full list:** https://www.antigravityskills.org/design-skills-mcp
 - **MCP Registry:** `org.antigravityskills/design-skills`

@@ -11,3 +11,13 @@ custom_domain = true
 [[analytics_engine_datasets]]
 binding = "EVENTS"
 dataset = "design_skills_mcp"
+
+[[ratelimits]]
+name = "RL"
+namespace_id = "26120701"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "RL_BATCH"
+namespace_id = "26120702"
+simple = { limit = 5, period = 60 }
