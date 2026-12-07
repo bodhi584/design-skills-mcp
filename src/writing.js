@@ -54,18 +54,96 @@ export function writingDirection(args = {}) {
   return {
     topic, article_type: type, audience, primary_keyword: k, ready_to_write: missing.length === 0, evidence_needed: missing,
     title_options: T.titles.map(fill),
-    title_rules: "Under 60 characters, primary keyword near the start, a concrete result or number only if you have it. Fill every {slot}; delete the option if you cannot.",
+    title_rules: "Under 60 characters, primary keyword near the start and in the H1. The first clause is the hook: a contrast, a number or a surprise. A concrete result or number only if you have it. Fill every {slot}; delete the option if you cannot.",
     hook_options: T.hooks.map(h => ({ style: HOOKS[h][0], pattern: fill(HOOKS[h][1]) })),
-    first_screen: ["Hook in the first sentence: a result, a moment or the answer. No greeting, no 'in this article', no summary box before it.", "The answer within the first three sentences, with a specific fact.", "One image of the real thing before the first scroll ends.", args.product_url ? `A link to ${args.product_url} right after the first paragraph.` : "If you have a tool page for this, link it right after the first paragraph."],
+    first_screen: ["Set the headline heavy and large (uppercase with CSS text-transform suits a short one).", "First sentence: 12 words or fewer, readable on its own. Keep the next ones short.", "Show 3 or 4 big number blocks, using only numbers measured in this article.", "Hook in the first sentence: a result, a moment or the answer. No greeting, no 'in this article', no summary box before it.", "The answer within the first three sentences, with a specific fact.", "One image of the real thing before the first scroll ends.", args.product_url ? `A link to ${args.product_url} right after the first paragraph.` : "If you have a tool page for this, link it right after the first paragraph."],
     outline,
     faq: [`What does ${k} actually do?`, `Is ${k} free?`, `${k}: what can go wrong?`],
     image_plan: { minimum: 3, items: outline.filter(o => o.image).map(o => ({ under: o.h2, show: o.image })), rules: ["At least two are your own dated screenshots or results.", "Your own screenshots or outputs, not stock art or generated decoration.", "Crop to the thing being discussed so it is readable on a 390px screen.", "alt says what the image shows; a caption says what to notice."] },
     keyword_plan: { primary: k, secondary: keywords.slice(1), rules: ["Primary keyword in the title, the H1 and the first 100 words.", "Each secondary keyword gets the H2, FAQ question or paragraph that really answers it.", "No phrase more than about once per 150 words."] },
     internal_link_plan: links.length ? links.map((l, i) => ({ url: l.url, anchor: l.title || "(the page's main keyword)", place: i === 0 ? "after the first paragraph" : outline[Math.min(i, outline.length - 1)].h2 })) : "Link 3 or more related pages of your own from inside sentences, with the target's keyword as anchor text. Pass internal_links to get placements.",
-    structure_rules: ["Short paragraphs (1-3 sentences). Something to look at (image, table, list, code) at least every 250 words.", "At least one table or numbered list.", "Show the update date and who tested it.", "Every number says where it comes from: how and when you measured it, or a linked source.", "Write like a friendly blogger, prove like a researcher: plain words, each term explained the first time.", "Show it (screenshot, real output, real file) instead of describing it.", "End on what the reader should do next, not on a summary."],
-    avoid: ["Inventing numbers, users or quotes", "Claiming a test you did not run", "Opening with 'In today's fast-paced world' or 'In this article we will'", "Headings like 'Introduction', 'Conclusion', 'How it works'", "'It's not just X, it's Y', 'delve', 'seamless', 'game-changer'", "Rewriting other people's pages"],
+    voice_rules: VOICE_RULES, voice_from_sample: voiceFromSample(args.voice_sample), voice_credit: VOICE_CREDIT,
+    structure_rules: ["Every subheading pairs a search word with a hook: a number, a question or a twist.", "Every 2-3 screens, one large callout: a turn in the story or your own mistake, owned up to.", "One idea per sentence. Say we and you, use contractions, write the way you would tell a colleague: what you tried, what you got, what you made of it.", "Date every measurement and say plainly what you did not test.", "Short paragraphs (1-3 sentences). Something to look at (image, table, list, code) at least every 250 words.", "At least one table or numbered list.", "Show the update date and who tested it.", "Every number says where it comes from: how and when you measured it, or a linked source.", "Write like a friendly blogger, prove like a researcher: plain words, each term explained the first time.", "Show it (screenshot, real output, real file) instead of describing it.", "End on what the reader should do next, not on a summary."],
+    avoid: ["Inventing numbers, users or quotes", "Claiming a test you did not run", "Opening with 'In today's fast-paced world' or 'In this article we will'", "Headings like 'Introduction', 'Conclusion', 'How it works'", "'It's not just X, it's Y', 'delve', 'seamless', 'game-changer'", "Announcing the point, forced groups of three, chat leftovers", "Rewriting other people's pages"],
     next_steps: ["Gather what evidence_needed lists, then write to the outline.", "Run lint_article on the draft (markdown or HTML, with the same keywords) and fix every error.", "Read it aloud once; cut every sentence a reader would skip."],
   };
+}
+
+// ---------- voice: structural AI-writing tells ----------
+// Pattern list adapted from the "humanizer" agent skill (github.com/blader/humanizer, MIT, (c) 2025 Siqi Chen), which draws on
+// Wikipedia's "Signs of AI writing". Rules and wording here are our own; see THIRD_PARTY_NOTICES.md.
+const VOICE_CREDIT = "AI-writing patterns adapted from the MIT-licensed humanizer skill (github.com/blader/humanizer).";
+const TELLS = [
+  // [rule, severity, severity when seen once, regex, message, fix]
+  ["chatbot-residue", "error", "error", /\b(i hope this helps|great question[!,.]|certainly!|of course!|you'?re absolutely right|would you like me to|let me know if you(?:'d| would) like|as an ai(?: language model)?)|希望(?:这)?对[你您]有(?:所)?帮助|如果[你您]需要我/gi, "Chat leftovers in the article", "Delete the greeting, praise or offer; keep only the content."],
+  ["knowledge-limit", "error", "error", /\b(as of my (?:last|knowledge)|my (?:last )?training (?:data|update|cut-?off)|based on (?:the )?available information|not (?:widely|publicly) (?:documented|disclosed)|specific details (?:are|remain) (?:limited|scarce))\b|截至我的(?:知识|训练)/gi, "Disclaimer about what the writer does not know", "Find the fact and cite it, say the source does not give it, or cut the sentence."],
+  ["staged-opener", "warn", "warn", /\b(let'?s (?:dive in(?:to)?|explore|break (?:this|it) down|take a (?:closer )?look)|here'?s what you need to know|without further ado|here'?s the thing|let'?s be honest|real talk|the real question is|at (?:its|the) core|what really matters)\b|话不多说|让我们(?:来)?看看|划重点|说白了/gi, "Announces the point instead of making it", "Delete the run-up and state the point."],
+  ["inflated-significance", "warn", "warn", /\b(stands? as a testament|plays? an? (?:key|crucial|vital|pivotal) role|(?:pivotal|defining|watershed) moment|setting the stage for|indelible mark|enduring legacy|the future (?:looks|is) bright|exciting times (?:lie )?ahead|a step in the right direction)\b|具有(?:重要|里程碑)意义|未来可期|拭目以待/gi, "Ordinary facts dressed up as turning points", "Keep the fact, drop the claim about its importance."],
+  ["stock-closer", "warn", "warn", /\b(that(?:'s| is) the (?:real )?(?:win|magic|difference|beauty of it)|that distinction matters|read that again|let that sink in)\b|这(?:才)?是(?:关键|重点)所在/gi, "A closing line that only asks the reader to pause", "Cut it, or replace it with a new fact."],
+  ["stacked-qualifiers", "warn", "warn", /\b(could (?:potentially|possibly)|might (?:potentially|possibly|arguably)|may (?:potentially|possibly)|potentially possibly|it could be argued that)\b/gi, "Stacked hedges", "Keep one hedge, and only where there is real doubt."],
+  ["ing-tail", "warn", "tip", /,\s+(?:highlighting|underscoring|emphasizing|showcasing|reflecting|symbolizing|fostering|cultivating|solidifying)\b/gi, "-ing tail bolted onto a fact to sound deeper", "End the sentence at the fact, or say what actually follows from it."],
+  ["ai-words", "warn", "tip", /\b(crucial|pivotal|underscor(?:es?|ed|ing)|vibrant|showcas(?:es?|ed|ing)|meticulous(?:ly)?|intricate|intricacies|interplay|garner(?:s|ed)?|bolster(?:s|ed)?|additionally|(?:the|today'?s|evolving|competitive|digital) (?:[a-z]+ )?landscape)\b/gi, "Words models overuse", "Use the plain word, or drop it."],
+  ["sales-language", "warn", "tip", /\b(nestled|breathtaking|in the heart of|must-(?:visit|have)|diverse array|rich (?:tapestry|heritage)|world-class|best-in-class)\b/gi, "Reads like an advertisement", "State what the thing is and one number about it."],
+  ["avoids-is", "tip", "tip", /\b(serves as|stands as|functions as|boasts)\b/gi, "Long verbs where 'is' or 'has' would do", "Write 'is' or 'has'."],
+];
+const AUTHORITY = /\b(experts? (?:argue|believe|say|agree|suggest)|industry (?:reports|observers)|studies (?:show|suggest|have shown)|research (?:shows|suggests)|critics (?:argue|have noted))\b|有(?:专家|研究)(?:认为|表明|指出)|业内人士(?:认为|指出)/i;
+const examples = m => [...new Set(m.map(x => x.replace(/^,\s*/, "").trim().toLowerCase()))].slice(0, 5).join(", ");
+
+// body is article HTML without nav/footer; quoted words, code and block quotes are someone else's or the thing under discussion
+function voiceChecks(body, add, { total, keepDashes }) {
+  const prose = body.replace(/<(pre|code|blockquote|h1)\b[\s\S]*?<\/\1>/gi, " ");
+  const clean = s => s.replace(/["“「][^"“”」]{0,200}["”」]/g, " ");
+  const all = clean(text(prose));
+  let found = 0;
+  for (const [rule, sev, once, re, msg, fix] of TELLS) {
+    const m = all.match(re); if (!m) continue;
+    found += m.length; add(m.length > 1 ? sev : once, rule, `${msg}: ${examples(m)}.`, fix);
+  }
+  const paraHtml = [...prose.matchAll(/<(p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m => m[2]);
+  const unnamed = paraHtml.filter(p => !/<a\b[^>]*href=/i.test(p) && AUTHORITY.test(clean(text(p))));
+  if (unnamed.length) { found += unnamed.length; add("warn", "borrowed-authority", `Unnamed authority with no link: ${examples(unnamed.map(p => clean(text(p)).match(AUTHORITY)[0]))}.`, "Name the source and link it, or cut the claim."); }
+
+  const contrast = all.match(/\b(?:it'?s|this is|that'?s|is|isn'?t|it isn'?t) (?:not )?(?:just|only|merely|simply)\b[^.!?]{0,60}[,;.]\s*(?:it'?s|but)\b|\b(?:it'?s|this is|that'?s|is) not (?:just|only|merely)\b[^.!?]{0,60}\b(?:it'?s|but)\b|\b(?:this|that) (?:does not|doesn'?t) mean [^.!?]{0,80}\. it means\b|不仅仅?是[^。]{0,30}更是|这不是[^。]{0,30}[，,]而是/gi);
+  if (contrast) { found += contrast.length; add("warn", "not-just-but", "'Not X, but Y' contrast that argues with a claim nobody made.", "State Y directly."); }
+
+  const dashes = (all.match(/—| – | -- /g) || []).length;
+  if (!keepDashes && dashes > 3 && dashes / total > 1 / 150) { found++; add("tip", "em-dashes", `${dashes} dashes used as connectors.`, "Use full stops, commas, colons or brackets."); }
+
+  const labels = [...body.matchAll(/<li\b[^>]*>\s*(?:<p>)?\s*<(strong|b)>[^<]{1,40}(?::\s*<\/\1>|<\/\1>\s*:)/gi)].length;
+  if (labels >= 3) { found++; add("tip", "bold-labels", `${labels} list items with a bold label and a colon.`, "Drop the labels that repeat the sentence, or write it as prose."); }
+  const heads = [...body.matchAll(/<h([2-4])\b[^>]*>([\s\S]*?)<\/h\1>/gi)].map(m => text(m[2])).filter(Boolean);
+  if (heads.some(h => /\p{Extended_Pictographic}|→|⇒/u.test(h))) { found++; add("warn", "decorated-headings", "Emoji or arrows in headings.", "Name what the section holds in plain words."); }
+  const titled = heads.filter(h => { const w = h.split(/\s+/).filter(x => /^[A-Za-z]{4,}$/.test(x)); return w.length >= 3 && w.every(x => /^[A-Z]/.test(x)); });
+  if (titled.length >= 3) add("tip", "title-case-headings", `${titled.length} headings capitalise every word.`, "Use sentence case.");
+
+  // paragraph by paragraph, so list items do not count as consecutive sentences
+  let sentenceCount = 0, triads = 0, repeated = null;
+  for (const p of [...prose.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m => clean(text(m[1])))) {
+    const s = p.split(/(?<=[.!?])\s+/).filter(Boolean); sentenceCount += s.length;
+    triads += s.filter(x => /\b[a-z-]+, [a-z-]+,? and [a-z-]+\b/i.test(x)).length;
+    for (let i = 2; i < s.length && !repeated; i++) { const w = [s[i - 2], s[i - 1], s[i]].map(x => (x.match(/^[A-Za-z']+/) || [""])[0].toLowerCase()); if (w[0] && w[0] === w[1] && w[1] === w[2]) repeated = w[0]; }
+  }
+  if (repeated) add("tip", "repeated-openings", `Three sentences in a row start with "${repeated}".`, "Merge two of them or start with the action.");
+  if (triads > 3 && triads * 5 > sentenceCount) add("tip", "forced-triads", `${triads} of ${sentenceCount} sentences list exactly three things.`, "Keep three only when there are three; otherwise cut to the strongest.");
+  return found;
+}
+
+const VOICE_RULES = [
+  "State the point directly. Skip 'not X but Y' contrasts, announcements ('let's dive in') and closing lines that repeat the paragraph.",
+  "Use three items only when there are three. Vary sentence length and how sentences start.",
+  "Plain words: 'is' and 'has' instead of 'serves as' and 'boasts'; no 'crucial', 'pivotal', 'showcase', 'seamless'.",
+  "Facts without decoration: no claims of significance, no unnamed experts, no sales adjectives.",
+  "Commas and full stops before dashes. No bold labels on every bullet, no emoji headings, sentence case.",
+  "Nothing from the chat in the text: no 'great question', 'I hope this helps' or notes about what you do not know.",
+  "Rewriting a draft: keep every fact, name, number, date and quote; if a detail is missing, ask or write the simpler sentence.",
+];
+
+function voiceFromSample(sample) {
+  const s = String(sample || "").trim(); if (units(s) < 40) return null;
+  const sentences = s.split(/(?<=[.!?。！？])\s*/).filter(x => units(x) > 0);
+  const avg = Math.round(units(s) / sentences.length);
+  return { average_sentence_words: avg, uses_dashes: /—| – | -- /.test(s), first_person: /\b(I|we|my|our)\b|我/.test(s), contractions: /\b\w+'(?:s|re|ve|ll|t|d|m)\b/i.test(s),
+    instruction: `Match the sample: about ${avg} words a sentence, the same punctuation, openings and level of formality. Where the sample and the voice rules disagree, the sample wins.` };
 }
 
 // ---------- lint ----------
@@ -90,8 +168,9 @@ export function markdownToHtml(md) {
     else if ((m = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/))) { const tag = m[1] ? "ul" : "ol"; if (listTag !== tag) { flush(); out.push(`<${tag}>`); listTag = tag; } out.push("<li>" + inline(m[3]) + "</li>"); }
     else if (/^\s*\|.*\|\s*$/.test(line)) { if (!table) { flush(); out.push("<table>"); table = true; } if (!/^\s*\|[\s|:-]+\|\s*$/.test(line)) out.push("<tr>" + line.trim().slice(1, -1).split("|").map(c => "<td>" + inline(c.trim()) + "</td>").join("") + "</tr>"); }
     else if (!line.trim()) flush();
+    else if ((m = line.match(/^\s*>\s?(.*)$/))) { flush(); out.push("<blockquote>" + inline(m[1]) + "</blockquote>"); }
     else if (/^\s*!\[[^\]]*\]\([^)]*\)\s*$/.test(line)) { flush(); out.push("<figure>" + inline(line.trim()) + "</figure>"); }
-    else { if (listTag || table) flush(); para.push(line.trim().replace(/^>\s?/, "")); }
+    else { if (listTag || table) flush(); para.push(line.trim()); }
   }
   flush();
   return out.join("\n");
@@ -139,7 +218,7 @@ export function lintArticle(args = {}) {
   if (preface.some(b => /^(ul|ol)$/.test(b.tag)) || /^(key points|key takeaways|tl;?dr|in this article|table of contents)\b/i.test(lead.replace(/^[^A-Za-z]*(updated[^•|]*[•|])?\s*/i, "")) || /\b(Key points|Key takeaways|TL;DR)\b/.test(all.slice(0, 450))) add("warn", "hook-buried", "A summary box or list comes before the first real sentence, so the reader meets bullet points instead of a hook.", "Open with one sentence that carries the result, the moment or the answer; move the summary below it.");
   if (META_OPEN.test(opening)) add("error", "hook-meta", `The opening talks about the article: "${opening.slice(0, 70)}…".`, "Start with the result, the reader's moment, or the answer itself.");
   const first = (opening.match(/^[\s\S]*?[.!?。！？](?=\s|$|[^\d])/) || [opening])[0];
-  if (units(first) > 30) add("warn", "hook-long", `The first sentence is ${units(first)} words.`, "Keep the first sentence under about 20 words.");
+  if (units(first) > 12) add(units(first) > 25 ? "warn" : "tip", "hook-long", `The first sentence is ${units(first)} words.`, "Keep it to 12 words or fewer, readable on its own.");
   const two = opening.slice(0, 320);
   if (!/\d|[?？]|\b(you|your|we|our|i)\b|你|我/i.test(two)) add("warn", "hook-flat", "The first two sentences have no number, no question and nobody in them.", "Put a measured result, a concrete scene or a direct address in the opening.");
   if (units(opening) > 90) add("warn", "opening-wall", `The first paragraph is ${units(opening)} words.`, "Cut it to 1-3 sentences.");
@@ -174,6 +253,15 @@ export function lintArticle(args = {}) {
   if (total < 400) add("warn", "thin", `About ${total} words.`, "Either add the evidence and steps a reader needs, or merge it into a stronger page.");
   if ((isPage || args.url) && internal.length < 3) add("warn", "internal-links", `${internal.length} link(s) to your own pages inside the article.`, "Link 3 or more related pages from within sentences.");
 
+  if (total > 600 && (lead.slice(0, 700).match(/\d+(?:\.\d+)?/g) || []).filter(n => !/^20\d\d$|^0?[1-9]$|^1[0-2]$/.test(n)).length < 3) add("tip", "first-screen-numbers", "The first screen shows fewer than three measured numbers.", "Put 3 or 4 numbers you measured up top, as large blocks.");
+  const hooked = /\d|[?？]|b(why|how|what|which|when|neither|nobody|never|not|no|without|vs|but|wrong|fail\w*|broke\w*|missed|instead)b|为什么|怎么|不|没|吗/i;
+  const flat = h2s.filter(h => !hooked.test(h));
+  if (h2s.length >= 3 && flat.length * 3 > h2s.length * 2) add("tip", "flat-headings", `${flat.length} of ${h2s.length} subheadings are plain labels.`, "Add a hook to the search word: a number, a question or a twist.");
+  if (total > 900 && !/<(blockquote|aside)b|class=["'][^"']*(callout|pullquote|highlight|note)/i.test(html)) add("tip", "no-callout", "A long article with no callout block to catch a skimming reader.", "Every 2-3 screens, set one surprise or admitted mistake large.");
+  const bold = paras.reduce((n, p) => n + (p.raw.match(/<(strong|b)b/gi) || []).length, 0);
+  if (bold >= 5 && bold / total > 1 / 120) add("tip", "decorative-bold", `${bold} bold phrases inside paragraphs.`, "Keep bold for the one thing a skimmer must not miss.");
+  if (total > 300 && !CJK.test(all) && !/b\w+['’](?:s|re|ve|ll|t|d|m)b/i.test(all)) add("tip", "stiff-voice", "No contractions anywhere, so it reads like a manual.", "Write it the way you would say it.");
+
   // --- search terms
   let ruler = null;
   if (title.length > 65) add("warn", "title-long", `The title is ${title.length} characters.`, "Keep it under 60.");
@@ -205,9 +293,7 @@ export function lintArticle(args = {}) {
   // --- voice
   const slop = [...new Set([...(all.match(SLOP_EN) || []), ...(all.match(SLOP_ZH) || [])].map(lc))];
   if (slop.length) add(slop.length >= 3 ? "error" : "warn", "ai-phrases", `Stock AI phrasing: ${slop.slice(0, 6).join(", ")}.`, "Say the concrete thing instead.");
-  const notJust = (all.match(/\b(?:it'?s|this is|that'?s|is) not (?:just|only|merely)\b[^.!?]{0,60}\b(?:it'?s|but)\b|不仅仅?是[^。]{0,30}更是/gi) || []).length;
-  if (notJust) add("warn", "not-just-but", "'Not just X, but Y' construction.", "State Y directly.");
-  const dashes = (all.match(/—/g) || []).length; if (dashes > 3 && dashes / total > 1 / 150) add("tip", "em-dashes", `${dashes} em dashes.`, "Use full stops or commas.");
+  const voiceTells = slop.length + voiceChecks(body, add, { total, keepDashes: /—| – | -- /.test(String(args.voice_sample || "")) });
   const sentences = all.split(/(?<=[.!?。！？])\s+|(?<=[。！？])/).filter(s => units(s) > 2);
   const longS = sentences.filter(s => units(s) > 35).length; if (longS > 2 && longS / sentences.length > 0.1) add("tip", "long-sentences", `${longS} sentences over 35 words.`, "One idea per sentence.");
   if (/lorem ipsum|\[(?:todo|tbd|待补|待确认|number|result|score)[^\]]*\]|\{(?:k|result|thing|n|did|other|a|b|job|pain)\}/i.test(all + " " + title)) add("error", "placeholder", "Unfilled placeholder left in the text.", "Fill it with a real fact or delete the sentence.");
@@ -218,7 +304,7 @@ export function lintArticle(args = {}) {
     score: Math.max(0, 100 - counts.error * 15 - counts.warn * 5 - counts.tip),
     counts, verdict: counts.error ? "Not ready: fix the errors." : counts.warn ? "Publishable after the warnings you agree with." : "Passes the checks. Now read it as a stranger would.",
     findings: F,
-    stats: { words: total, images: media, subheadings: h2s.length, internal_links: internal.length, first_hand_statements: evidenceHits, opening: first.slice(0, 160), title, source: isMd ? "markdown" : "html" },
+    stats: { words: total, images: media, subheadings: h2s.length, internal_links: internal.length, first_hand_statements: evidenceHits, ai_tells: voiceTells, opening: first.slice(0, 160), title, source: isMd ? "markdown" : "html" },
     ruler,
     limits: "Static text check. It cannot verify facts, judge whether a screenshot is yours or readable, or know search volume.",
   };

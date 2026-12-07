@@ -709,6 +709,24 @@ export function lintDesign(args = {}) {
   if (bouncy) add("tip", "bounce-easing", "Overshooting (bounce) easing curve.", "Use a plain ease-out such as cubic-bezier(.2,.7,.2,1).");
   if (justified) add("tip", "justified-text", "text-align: justify leaves uneven word gaps on narrow screens.", "Align left (start).");
 
+  // --- brand spec: colours and fonts outside it
+  if (args.brand && typeof args.brand === "object") {
+    const spec = [].concat(args.brand.colors || []).map(parseColor).filter(Boolean).map(toHex);
+    const allowed = [].concat(args.brand.fonts || []).map(f => String(f).replace(/["']/g, "").trim().toLowerCase()).filter(Boolean);
+    if (spec.length) {
+      const base = spec.map(h => rgbToOklch(parseColor(h)));
+      // greys, white and black are always allowed; tints and shades keep the hue of a brand colour
+      const off = [...colors].filter(h => { const o = rgbToOklch(parseColor(h)); if (o.C < 0.035 || o.L > 0.96 || o.L < 0.12) return false; return !base.some(b => b.C >= 0.035 && Math.min(Math.abs(b.h - o.h), 360 - Math.abs(b.h - o.h)) <= 8); });
+      if (off.length) add("warn", "off-brand-color", `${off.length} color(s) outside the brand: ${off.slice(0, 8).join(", ")}.`, `Use ${spec.slice(0, 8).join(", ")} or tints of them (keep other hues only for success, warning and error states).`);
+      const missing = spec.filter(h => !colors.has(h));
+      if (missing.length === spec.length) add("warn", "brand-color-unused", "None of the brand colors is painted.", "Set them as tokens and use the tokens.");
+    }
+    if (allowed.length) {
+      const off = [...fams].filter(f => !allowed.includes(f) && !/mono|code|consolas|menlo|courier/.test(f));
+      if (off.length) add("warn", "off-brand-font", `Font(s) outside the brand: ${off.join(", ")}.`, `Use ${[].concat(args.brand.fonts).join(", ")}.`);
+    }
+  }
+
   // --- generic AI-design tells
   const colorList = [...colors].map(parseColor).filter(Boolean);
   const cream = [...bgColors].map(parseColor).some(c => { const o = rgbToOklch(c); return o.L > 0.92 && o.L < 0.985 && o.C > 0.008 && o.C < 0.04 && o.h > 55 && o.h < 105; });

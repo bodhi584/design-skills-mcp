@@ -3,7 +3,7 @@
 const SITE = "https://www.antigravityskills.org";
 const FILES = "https://files.antigravityskills.org/install";
 const DATA_UPDATED = "2026-11-26";
-const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.4.0" };
+const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.5.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const DATA_URL = "https://raw.githubusercontent.com/bodhi584/design-skills-mcp/main/data/design-skills.json";
@@ -727,6 +727,24 @@ function lintDesign(args = {}) {
   if (bouncy) add("tip", "bounce-easing", "Overshooting (bounce) easing curve.", "Use a plain ease-out such as cubic-bezier(.2,.7,.2,1).");
   if (justified) add("tip", "justified-text", "text-align: justify leaves uneven word gaps on narrow screens.", "Align left (start).");
 
+  // --- brand spec: colours and fonts outside it
+  if (args.brand && typeof args.brand === "object") {
+    const spec = [].concat(args.brand.colors || []).map(parseColor).filter(Boolean).map(toHex);
+    const allowed = [].concat(args.brand.fonts || []).map(f => String(f).replace(/["']/g, "").trim().toLowerCase()).filter(Boolean);
+    if (spec.length) {
+      const base = spec.map(h => rgbToOklch(parseColor(h)));
+      // greys, white and black are always allowed; tints and shades keep the hue of a brand colour
+      const off = [...colors].filter(h => { const o = rgbToOklch(parseColor(h)); if (o.C < 0.035 || o.L > 0.96 || o.L < 0.12) return false; return !base.some(b => b.C >= 0.035 && Math.min(Math.abs(b.h - o.h), 360 - Math.abs(b.h - o.h)) <= 8); });
+      if (off.length) add("warn", "off-brand-color", `${off.length} color(s) outside the brand: ${off.slice(0, 8).join(", ")}.`, `Use ${spec.slice(0, 8).join(", ")} or tints of them (keep other hues only for success, warning and error states).`);
+      const missing = spec.filter(h => !colors.has(h));
+      if (missing.length === spec.length) add("warn", "brand-color-unused", "None of the brand colors is painted.", "Set them as tokens and use the tokens.");
+    }
+    if (allowed.length) {
+      const off = [...fams].filter(f => !allowed.includes(f) && !/mono|code|consolas|menlo|courier/.test(f));
+      if (off.length) add("warn", "off-brand-font", `Font(s) outside the brand: ${off.join(", ")}.`, `Use ${[].concat(args.brand.fonts).join(", ")}.`);
+    }
+  }
+
   // --- generic AI-design tells
   const colorList = [...colors].map(parseColor).filter(Boolean);
   const cream = [...bgColors].map(parseColor).some(c => { const o = rgbToOklch(c); return o.L > 0.92 && o.L < 0.985 && o.C > 0.008 && o.C < 0.04 && o.h > 55 && o.h < 105; });
@@ -883,10 +901,11 @@ const TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "lint_design",
     title: "Lint a page for accessibility and generic-AI design tells",
-    description: "Review HTML (and CSS) before shipping. Pass html (inline <style> is read), css, or a public url (the page and its stylesheets are fetched). Returns grouped findings with severity, line and a concrete fix: missing labels/alt/names, heading skips, focus removed, zoom disabled, low contrast (including theme tokens), vw font sizes, transition: all, too many fonts/colors, template copy, and generated-page tells (cream + terracotta, eyebrow labels, gradient washes, card kit, middle dots, 01/02/03). Fix errors, re-run until clean.",
+    description: "Review HTML (and CSS) before shipping. Pass html (inline <style> is read), css, or a public url (the page and its stylesheets are fetched). Returns grouped findings with severity, line and a concrete fix: missing labels/alt/names, heading skips, focus removed, zoom disabled, colors or fonts outside a brand spec you pass, low contrast (including theme tokens), vw font sizes, transition: all, too many fonts/colors, template copy, and generated-page tells (cream + terracotta, eyebrow labels, gradient washes, card kit, middle dots, 01/02/03). Fix errors, re-run until clean.",
     inputSchema: { type: "object", properties: {
       html: { type: "string", description: "Full page or fragment." }, css: { type: "string", description: "Extra CSS (optional)." },
-      url: { type: "string", description: "Public http(s) URL to fetch and lint instead of html." } } },
+      url: { type: "string", description: "Public http(s) URL to fetch and lint instead of html." },
+      brand: { type: "object", description: "Your brand spec, to find colors and fonts that stray from it.", properties: { colors: { type: "array", items: { type: "string" } }, fonts: { type: "array", items: { type: "string" } } } } } },
     annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "lint_batch",
     title: "Lint many pages at once (site audit, regression check)",
@@ -916,7 +935,7 @@ const TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "writing_direction",
     title: "Plan an article before writing it",
-    description: "Start here for any blog post or article. Give the topic, keywords and what first-hand material you have. Returns title and hook options, an outline with what goes in each section, image plan, keyword and internal-link plan, and what evidence is still missing.",
+    description: "Start here for any blog post or article. Give the topic, keywords and what first-hand material you have. Returns title and hook options, voice rules that avoid AI-sounding prose (pass a sample to match your own), an outline with what goes in each section, image plan, keyword and internal-link plan, and what evidence is still missing.",
     inputSchema: { type: "object", properties: {
       topic: { type: "string", description: "What the article is about, e.g. 'how our one-click skill install works'." },
       keywords: { type: "array", items: { type: "string" }, description: "Search terms, main one first." },
@@ -924,16 +943,18 @@ const TOOLS = [
       article_type: { type: "string", enum: ["how-to", "case-study", "comparison", "explainer"] },
       evidence: { type: "array", items: { type: "string" }, description: "Your own material: screenshots, measured numbers, failures." },
       internal_links: { type: "array", items: { type: "object", properties: { url: { type: "string" }, title: { type: "string" } } } },
-      product_url: { type: "string", description: "Your tool or product page the article should lead to." } },
+      product_url: { type: "string", description: "Your tool or product page the article should lead to." },
+      voice_sample: { type: "string", description: "A paragraph or two you wrote yourself; the article should sound like it." } },
       required: ["topic"] },
     annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "lint_article",
     title: "Check an article draft",
-    description: "Review a blog post before publishing. Pass markdown, html or a public url, plus keywords. Finds a weak or buried hook, missing images, no first-hand evidence, walls of text, keyword gaps, sections without proof and stock AI phrasing (English and Chinese).",
+    description: "Review a blog post before publishing. Pass markdown, html or a public url, plus keywords. Finds a weak or buried hook, missing images, no first-hand evidence, walls of text, keyword gaps, sections without proof and AI-writing tells: stock phrases, not-X-but-Y contrasts, staged openers, chat leftovers, inflated claims, unnamed experts, dash and heading habits (mostly English, some Chinese).",
     inputSchema: { type: "object", properties: {
       markdown: { type: "string" }, html: { type: "string" }, url: { type: "string" },
       keywords: { type: "array", items: { type: "string" }, description: "Search terms, main one first." },
-      title: { type: "string", description: "Title, if the draft does not carry it." } } },
+      title: { type: "string", description: "Title, if the draft does not carry it." },
+      voice_sample: { type: "string", description: "Your own writing; if it uses dashes they are not flagged." } } },
     annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "find_design_skills",
     title: "Find design skills for a task",
@@ -973,7 +994,7 @@ const OUTPUT = {
   lint_batch: { summary: O, pages: A, note: S, limits: S, more: S },
   lint_compare: { score: O, counts: O, no_new_errors: B, new_findings: A, gone_findings: A, unchanged: N, more: S },
   check_contrast: { results: A, rule: S, more: S },
-  writing_direction: { topic: S, article_type: S, audience: SN, primary_keyword: S, ready_to_write: B, evidence_needed: A, title_options: A, title_rules: S, hook_options: A, first_screen: A, outline: A, faq: A, image_plan: O, keyword_plan: O, internal_link_plan: { type: ["array", "string"] }, structure_rules: A, avoid: A, next_steps: A, more: S },
+  writing_direction: { topic: S, article_type: S, audience: SN, primary_keyword: S, ready_to_write: B, evidence_needed: A, title_options: A, title_rules: S, hook_options: A, first_screen: A, outline: A, faq: A, image_plan: O, keyword_plan: O, internal_link_plan: { type: ["array", "string"] }, structure_rules: A, voice_rules: A, voice_from_sample: ON, voice_credit: S, avoid: A, next_steps: A, more: S },
   lint_article: { fetched: O, score: N, counts: O, verdict: S, findings: A, stats: O, ruler: ON, limits: S, more: S },
   design_checklist: { stage: S, items: A, stages: A, more: S },
   find_design_skills: { task: S, results: A, suggested_pipeline: ON, hint: S, ...FOOT },
@@ -1070,7 +1091,7 @@ async function callTool(name, a = {}) {
   }
   if (name === "lint_design") {
     let input = a, fetched = null;
-    if (a.url && !a.html) { const f = await fetchForLint(a.url); if (f.error) return toolErr(f.error); input = { html: f.html, css: (f.css || "") + (a.css || ""), partial_css: f.partial_css }; fetched = f.fetched; }
+    if (a.url && !a.html) { const f = await fetchForLint(a.url); if (f.error) return toolErr(f.error); input = { html: f.html, css: (f.css || "") + (a.css || ""), partial_css: f.partial_css, brand: a.brand }; fetched = f.fetched; }
     const r = lintDesign(input); if (r.error) return toolErr(r.error);
     return ok({ ...(fetched ? { fetched } : {}), ...r, more: MORE });
   }
