@@ -621,6 +621,7 @@ export function lintDesign(args = {}) {
   Object.entries(ids).filter(([, n]) => n > 1).forEach(([id, n]) => add("error", "duplicate-id", `id="${id}" is used ${n} times.`, "Ids must be unique (labels and ARIA rely on them)."));
 
   // --- CSS checks
+  const partial = !!args.partial_css, partialCss = partial;
   let outlineNone = false; const focusVisible = rules.some(r => /:focus(-visible|-within)?\b/.test(r.sel) && ((r.decl.outline && !/^(none|0)\b/.test(r.decl.outline)) || r.decl["box-shadow"] || r.decl["outline-color"] || r.decl.border || r.decl["border-color"]));
   const fams = new Set(); const colors = new Set(); const bgColors = new Set(); let uppercaseTracked = 0, gradients = 0, vwFont = 0, transAll = 0, softShadow = 0, tiny = 0;
   const pageBg = (() => { for (const r of rules) { if (!/^(html|body|:root)\b/.test(r.sel)) continue; const c = firstColor(resolveVars(r.decl["background-color"] || r.decl.background || r.decl["--bg"] || r.decl["--background"] || "", vars)); if (c && (c.a == null || c.a === 1)) return c; } return { r: 255, g: 255, b: 255, a: 1 }; })();
@@ -632,7 +633,7 @@ export function lintDesign(args = {}) {
     if (/^(none|0)\b/.test(d.outline || "") && !/focus-visible/.test(r.sel)) outlineNone = true;
     const ff = d["font-family"] || (d.font && d.font.match(/(?:\d+px|\d+(?:\.\d+)?rem|\d+(?:\.\d+)?em)(?:\/[\d.]+)?\s+(.+)$/)?.[1]);
     if (ff) { const first = resolveVars(ff, vars).replace(/&quot;?|&#39;?/g, "").split(",")[0].replace(/["']/g, "").trim().toLowerCase(); if (first && /^[a-z0-9][a-z0-9 _-]*$/.test(first) && !/^(inherit|initial|system-ui|sans-serif|serif|monospace|ui-monospace|ui-serif|ui-sans-serif|ui-rounded|cursive|-apple-system)$/.test(first) && !/ fallback$/.test(first)) fams.add(first); }
-    for (const k in d) { const v = resolveVars(d[k], vars); (v.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|oklch\([^)]*\)/g) || []).forEach(c => { const p = parseColor(c); if (p) colors.add(toHex(p)); }); }
+    for (const k in d) { if (k.startsWith("--")) continue; const v = resolveVars(d[k], vars); (v.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|oklch\([^)]*\)/g) || []).forEach(c => { const p = parseColor(c); if (p) colors.add(toHex(p)); }); }
     for (const k of ["background", "background-color"]) { const c = firstColor(resolveVars(d[k], vars)); if (c && (r.sel.match(/\b(body|html|main|:root)\b/) || /^\.?[\w-]+$/.test(r.sel))) bgColors.add(toHex(c)); }
     for (const k in d) if (/^--(color-)?(bg|background|paper|page)$/.test(k)) { const c = firstColor(resolveVars(d[k], vars)); if (c) bgColors.add(toHex(c)); }
     if (/uppercase/.test(d["text-transform"] || "") && parseFloat(d["letter-spacing"] || "0") > 0.04) uppercaseTracked++;
@@ -657,7 +658,6 @@ export function lintDesign(args = {}) {
     const bgRef = firstColor(resolveVars(r.decl[keys.find(k => /^--(color-)?(bg|background|surface|paper)$/.test(k))] || "", vars)); const fgK = keys.filter(k => /^--(color-)?(text|ink|fg|foreground|text-muted|muted-foreground)$/.test(k) || (/^--(color-)?muted$/.test(k) && bgRef && (() => { const c = firstColor(resolveVars(r.decl[k], vars)); return c && contrast(c, bgRef) >= 2; })())), bgK = keys.filter(k => /^--(color-)?(bg|background|surface|paper|well|raised|card)$/.test(k));
     fgK.forEach(f => bgK.forEach(b => { const fc = firstColor(resolveVars(r.decl[f], vars)), bc = firstColor(resolveVars(r.decl[b], vars)); if (fc && bc) { const cr = contrast(fc, bc); if (cr < 4.5) add(/^--(color-)?(text|fg|foreground|text-muted|muted-foreground)$/.test(f) ? "error" : "warn", "token-contrast", `Theme "${r.sel.slice(0, 40)}": ${f} on ${b} is ${cr.toFixed(2)}:1.`, `Set ${f} to ${fixForeground(fc, bc, 4.6)}.`); } }));
   });
-  const partial = !!args.partial_css;
   if (outlineNone && !focusVisible) add(partial ? "tip" : "error", "focus-removed", partial ? "outline is removed, and no :focus-visible style was found in the stylesheets checked (not all were read)." : "outline is removed and no :focus-visible style replaces it.", ":focus-visible{outline:2px solid <brand>;outline-offset:2px}");
   if (!partial && !focusVisible && tags.some(t => ["button", "a", "input"].includes(t.name))) add("warn", "focus-style", "No :focus-visible style; keyboard users rely on the browser default.", "Add a visible :focus-visible ring that matches the design.");
   if (!partial && !/prefers-reduced-motion/.test(css) && /(animation\s*:|@keyframes|transition\s*:)/.test(css)) add("warn", "reduced-motion", "Animations or transitions without a prefers-reduced-motion rule.", "@media (prefers-reduced-motion: reduce){ ... }");
@@ -665,7 +665,24 @@ export function lintDesign(args = {}) {
   if (transAll) add("warn", "transition-all", `transition: all used ${transAll}x.`, "List the properties (opacity, transform, color).");
   if (vwFont) add("warn", "vw-font", "font-size in vw without clamp(): text will not respect zoom and gets tiny on phones.", "Use fixed px/rem steps with a breakpoint, or clamp(min, vw, max).");
   if (fams.size > 3) add("warn", "too-many-fonts", `${fams.size} font families: ${[...fams].join(", ")}.`, "Use one or two families plus a mono.");
-  if (colors.size > 30) add("warn", "too-many-colors", `${colors.size} distinct colors in CSS.`, "Collapse to a token palette (bg, surface, text, muted, border, primary, accent, success/warning/danger).");
+  if (colors.size > 30) add("warn", "too-many-colors", `${colors.size} distinct colors painted by CSS rules.`, "Collapse to a token palette (bg, surface, text, muted, border, primary, accent, success/warning/danger).");
+
+  // a font set for the whole page and then replaced by a later page-level rule never shows
+  {
+    const first = v => resolveVars(v, vars).replace(/!important/, "").split(",")[0].replace(/["']|&quot;?|&#39;?/g, "").trim().toLowerCase();
+    const family = r => r.decl["font-family"] || (r.decl.font && r.decl.font.match(/(?:\d+px|\d+(?:\.\d+)?r?em)(?:\/[\d.]+)?\s+(.+)$/)?.[1]);
+    const pageSel = s => s.split(",").map(x => x.trim()).filter(x => /^(html|body|:root|:host)$/.test(x));
+    const set = [], elsewhere = new Set(); let onBody = null, onRoot = null;
+    rules.forEach(r => { const ff = family(r); if (!ff) return; const name = first(ff); if (!name || /^(inherit|initial|unset)$/.test(name)) return; const p = pageSel(r.sel); if (!p.length) { elsewhere.add(name); return; } set.push(name); if (p.includes("body")) onBody = name; else onRoot = name; });
+    const shown = onBody || onRoot;
+    const lost = [...new Set(set)].filter(n => n !== shown && !elsewhere.has(n) && !/^(system-ui|sans-serif|serif|monospace|ui-sans-serif|-apple-system)$/.test(n));
+    if (shown && lost.length && !partialCss) add("warn", "font-overridden", `"${lost[0]}" is set on the page but another page-level rule replaces it with "${shown}", so it never renders.`, "Keep one font-family on body; remove the other rule (and its font files) or fix the order. Confirm the computed font in a browser.");
+  }
+  // small explicit control heights
+  {
+    const small = rules.filter(r => /(^|,)\s*(button|input|select|\.btn[\w-]*)\s*(,|$)/.test(r.sel) && !/checkbox|radio|range/.test(r.sel) && ["height", "min-height"].some(k => { const m = (r.decl[k] || "").match(/^(\d+(?:\.\d+)?)px$/); return m && +m[1] > 0 && +m[1] < 32; }));
+    if (small.length) add("tip", "tap-target", `Control height under 32px ("${small[0].sel.slice(0, 40)}"); hard to tap on phones.`, "Use 44px for primary controls, never under 24px.");
+  }
 
   // --- craft checks on single rules
   const noSrc = tags.filter(t => t.name === "img" && !t.close && !t.attrs.src && !t.attrs.srcset && !Object.keys(t.attrs).some(k => /^data-.*src/.test(k)));

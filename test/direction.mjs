@@ -52,5 +52,15 @@ for (const r of ['body-text-small', 'tight-leading', 'wide-tracking', 'tell-grad
 ok(bad.counts.error === 0, 'craft rules are not errors: ' + bad.counts.error);
 const fine = lintDesign({ html: doc('body{font-size:16px;line-height:1.5}blockquote{border-left:4px solid #999}.label{letter-spacing:.1em;text-transform:uppercase}.d{border-left:1px solid #ddd}.m{transition:transform .2s cubic-bezier(.2,.7,.2,1)}', '<h1>x</h1><img src="a.png" alt="a" width="1" height="1"><img data-src="b.png" alt="b" width="1" height="1">') });
 ok(!rules(fine).some(r => /body-text|leading|tracking|stripe|bounce|broken/.test(r)), 'no false alarms: ' + rules(fine));
+// 2.3.1, from the homepage redesign: overridden fonts, small controls, color count
+const over = lintDesign({ html: doc(':root{font-family:Inter,sans-serif}body{font-family:Georgia,serif}.btn{height:26px}') });
+ok(rules(over).includes('font-overridden') && over.findings.find(f => f.rule === 'font-overridden').message.includes('inter'), 'overridden page font');
+ok(rules(over).includes('tap-target'), 'small control');
+const same = lintDesign({ html: doc('html{font-family:Inter}body{font-family:Inter}h1{font-family:Georgia}.btn{height:44px}') });
+ok(!rules(same).some(r => r === 'font-overridden' || r === 'tap-target'), 'one page font is fine: ' + rules(same));
+const kept = lintDesign({ html: doc('html{font-family:Inter}body{font-family:Georgia}.ui{font-family:Inter}') });
+ok(!rules(kept).includes('font-overridden'), 'a font still used elsewhere is not lost');
+const tokens = lintDesign({ html: doc(':root{' + Array.from({ length: 60 }, (_, i) => `--c${i}:#${(100000 + i * 997).toString(16).slice(0, 6).padStart(6, '0')}`).join(';') + '}body{color:#111}') });
+ok(!rules(tokens).includes('too-many-colors'), 'unused tokens are not painted colors');
 console.log(`direction pass ${pass} fail ${fail}`);
 if (fail) process.exitCode = 1;
