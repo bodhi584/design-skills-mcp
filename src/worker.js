@@ -3,7 +3,7 @@
 const SITE = "https://www.antigravityskills.org";
 const FILES = "https://files.antigravityskills.org/install";
 const DATA_UPDATED = "2026-11-26";
-const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.3.1" };
+const SERVER = { name: "design-skills", title: "Design Skills MCP (antigravityskills.org)", version: "2.4.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const DATA_URL = "https://raw.githubusercontent.com/bodhi584/design-skills-mcp/main/data/design-skills.json";
@@ -15,6 +15,7 @@ async function loadSkills() {
     if (r.ok) { const j = await r.json(); if (Array.isArray(j) && j.length) { SKILLS = j; BY = Object.fromEntries(j.map(s => [s.slug, s])); LOADED_AT = Date.now(); } }
   } catch (e) {}
 }
+import { writingDirection, lintArticle } from "./writing.js";
 // Design engine for the Design Skills MCP: color math, direction presets, HTML/CSS lint, checklists.
 // Plain JS, no dependencies, runs in Cloudflare Workers and Node.
 
@@ -913,6 +914,27 @@ const TOOLS = [
     description: "Short, concrete checklist: before-build (brief, tokens, hero, fonts, mobile, states) or pre-launch (lint, contrast, keyboard, 390px, zoom, motion, images, headings, copy, dark mode).",
     inputSchema: { type: "object", properties: { stage: { type: "string", enum: ["before-build", "pre-launch"] } } },
     annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: "writing_direction",
+    title: "Plan an article before writing it",
+    description: "Start here for any blog post or article. Give the topic, keywords and what first-hand material you have. Returns title and hook options, an outline with what goes in each section, image plan, keyword and internal-link plan, and what evidence is still missing.",
+    inputSchema: { type: "object", properties: {
+      topic: { type: "string", description: "What the article is about, e.g. 'how our one-click skill install works'." },
+      keywords: { type: "array", items: { type: "string" }, description: "Search terms, main one first." },
+      audience: { type: "string" },
+      article_type: { type: "string", enum: ["how-to", "case-study", "comparison", "explainer"] },
+      evidence: { type: "array", items: { type: "string" }, description: "Your own material: screenshots, measured numbers, failures." },
+      internal_links: { type: "array", items: { type: "object", properties: { url: { type: "string" }, title: { type: "string" } } } },
+      product_url: { type: "string", description: "Your tool or product page the article should lead to." } },
+      required: ["topic"] },
+    annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: "lint_article",
+    title: "Check an article draft",
+    description: "Review a blog post before publishing. Pass markdown, html or a public url, plus keywords. Finds a weak or buried hook, missing images, no first-hand evidence, walls of text, keyword gaps, sections without proof and stock AI phrasing (English and Chinese).",
+    inputSchema: { type: "object", properties: {
+      markdown: { type: "string" }, html: { type: "string" }, url: { type: "string" },
+      keywords: { type: "array", items: { type: "string" }, description: "Search terms, main one first." },
+      title: { type: "string", description: "Title, if the draft does not carry it." } } },
+    annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "find_design_skills",
     title: "Find design skills for a task",
     description: "Search a curated, hand-tested library of agent skills for UI/UX, frontend, slides, branding, banners, Figma and image work. Describe what you are building; returns the best-matching skills with our hands-on verdict, test result, safety flags and an agent-ready install guide URL. Use before installing a design skill so you pick one that was actually tested.",
@@ -951,6 +973,8 @@ const OUTPUT = {
   lint_batch: { summary: O, pages: A, note: S, limits: S, more: S },
   lint_compare: { score: O, counts: O, no_new_errors: B, new_findings: A, gone_findings: A, unchanged: N, more: S },
   check_contrast: { results: A, rule: S, more: S },
+  writing_direction: { topic: S, article_type: S, audience: SN, primary_keyword: S, ready_to_write: B, evidence_needed: A, title_options: A, title_rules: S, hook_options: A, first_screen: A, outline: A, faq: A, image_plan: O, keyword_plan: O, internal_link_plan: { type: ["array", "string"] }, structure_rules: A, avoid: A, next_steps: A, more: S },
+  lint_article: { fetched: O, score: N, counts: O, verdict: S, findings: A, stats: O, ruler: ON, limits: S, more: S },
   design_checklist: { stage: S, items: A, stages: A, more: S },
   find_design_skills: { task: S, results: A, suggested_pipeline: ON, hint: S, ...FOOT },
   get_design_pipeline: { pipeline: ON, available: A, other_pipelines: A, ...FOOT },
@@ -1050,6 +1074,13 @@ async function callTool(name, a = {}) {
     const r = lintDesign(input); if (r.error) return toolErr(r.error);
     return ok({ ...(fetched ? { fetched } : {}), ...r, more: MORE });
   }
+  if (name === "writing_direction") { const r = writingDirection(a); return r.error ? toolErr(r.error) : ok({ ...r, more: MORE }); }
+  if (name === "lint_article") {
+    let input = a, fetched = null;
+    if (a.url && !a.html && !a.markdown) { const f = await fetchForLint(a.url, 0); if (f.error) return toolErr(f.error); input = { ...a, html: f.html }; fetched = { page: f.fetched.page }; }
+    const r = lintArticle(input); if (r.error) return toolErr(r.error);
+    return ok({ ...(fetched ? { fetched } : {}), ...r, more: MORE });
+  }
   if (name === "find_design_skills") {
     const task = String(a.task || "").slice(0, 500);
     if (!task.trim()) return toolErr("task is required");
@@ -1114,7 +1145,7 @@ async function rpc(msg, env, ctx, ip) {
       const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
       track(env, "initialize", (params.clientInfo && params.clientInfo.name) || "");
       return res({ protocolVersion: v, capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, serverInfo: SERVER,
-        instructions: "Design tools for coding agents. Workflow: 1) design_direction with a one-line brief to get tokens, fonts, layout and what to avoid; 2) build; 3) lint_design on the HTML (or url) and fix every error; 4) check_contrast for any new color pair; 5) lint_batch to audit many pages (pass the last result as baseline to see new and fixed errors) and lint_compare to check a before/after pair. For installable design skills use get_design_pipeline / find_design_skills / get_skill. All tools are read-only." });
+        instructions: "Design tools for coding agents. Workflow: 1) design_direction with a one-line brief to get tokens, fonts, layout and what to avoid; 2) build; 3) lint_design on the HTML (or url) and fix every error; 4) check_contrast for any new color pair; 5) lint_batch to audit many pages (pass the last result as baseline to see new and fixed errors) and lint_compare to check a before/after pair. For blog posts and articles: writing_direction before writing, lint_article on the draft. For installable design skills use get_design_pipeline / find_design_skills / get_skill. All tools are read-only." });
     }
     case "ping": return res({});
     case "tools/list": return res({ tools: TOOLS });

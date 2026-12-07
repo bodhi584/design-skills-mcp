@@ -58,6 +58,6 @@ const G=lintDesign({html:fs.readFileSync(new URL('./good.html',import.meta.url),
   const big=lintDesign({html:doc('<h1>x</h1>'+('<svg><path d="'+'M1 1'.repeat(3000)+'"/></svg>\n').repeat(40)+'<input name="q">')});
   ok(!big.error && big.findings.some(f=>f.rule==='input-label' && /name="q"/.test(f.element) && f.lines[0]>40), 'big page of inline SVG is linted, with element and line: '+(big.error||JSON.stringify(big.findings.find(f=>f.rule==='input-label')))); }
 // worker.js carries its own copy of lintDesign (it is deployed as a single file): both copies must match
-{ const seg=s=>{const a=s.indexOf('function lintDesign'); return s.slice(a, s.indexOf('\n}\n',a)+3);};
+{ const seg=raw=>{const s=raw.split(String.fromCharCode(13)).join(''), a=s.indexOf('function lintDesign'); return s.slice(a, s.indexOf('\n}\n',a)+3);};
   ok(seg(fs.readFileSync(new URL('../src/design.js',import.meta.url),'utf8'))===seg(fs.readFileSync(new URL('../src/worker.js',import.meta.url),'utf8')), 'lintDesign in worker.js matches design.js'); }
 console.log(`pass ${pass} fail ${fail}`);
