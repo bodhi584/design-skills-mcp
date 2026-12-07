@@ -328,13 +328,24 @@ function firstColor(v) {
 const BUZZ = /\b(unlock|supercharge|revolutioni[sz]e|seamless(?:ly)?|elevate your|unleash|game[- ]changer|next[- ]level|cutting[- ]edge|harness the power|in today's fast-paced|effortlessly)\b/gi;
 
 export function lintDesign(args = {}) {
-  const html = String(args.html || "");
+  let html = String(args.html || "");
   let css = String(args.css || "");
   if (!html.trim() && !css.trim()) return { error: "Pass `html` (a page or fragment) and optionally `css`. Inline <style> blocks are read too." };
-  if (html.replace(/(<script\b[^>]*>)[\s\S]*?(<\/script>)/gi, "$1$2").length > 400000 || css.length > 1500000) return { error: "Input too large (over 400 KB of HTML without scripts, or 1.5 MB of CSS). Lint one page or section at a time." };
-  const F = []; const add = (severity, rule, message, fix, at) => F.push({ severity, rule, message, fix, ...(at != null ? { line: at } : {}) });
+  // Big real pages are mostly script, inline SVG paths and data: URIs. Drop those (keeping line breaks) before giving up.
+  const body = s => s.replace(/(<(script|style)\b[^>]*>)[\s\S]*?(<\/\2>)/gi, "$1$3");
+  if (body(html).length > 400000) {
+    const nl = s => s.replace(/[^\n]+/g, "");
+    html = html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi, (m, o, x, c) => o + nl(x) + c)
+      .replace(/(<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/svg>)/gi, (m, o, x, c) => o + ((x.match(/<title[\s\S]*?<\/title>/i) || [""])[0]) + nl(x) + c)
+      .replace(/data:[^"') ]{200,}/g, "data:");
+  }
+  if (body(html).length > 400000 || css.length > 1500000) return { error: "Input too large (over 400 KB of HTML without scripts, or 1.5 MB of CSS). Lint one page or section at a time." };
+  const F = []; const add = (severity, rule, message, fix, at) => F.push({ severity, rule, message, fix, ...(at || {}) });
   const { tags } = parseHTML(html);
   const src = html;
+  const at = i => ({ line: lineOf(src, i), element: src.slice(i, i + 400).match(/^<(?:[^>"']|"[^"]*"|'[^']*')*>/)?.[0].replace(/\s+/g, " ").slice(0, 140) });
+  const named = s => /<img\b[^>]*\salt=(?:"[^"]+"|'[^']+'|[^\s"'>\/]+)/i.test(s) || /aria-label(ledby)?=/i.test(s);
+  const notShown = a => "hidden" in a || (a["aria-hidden"] === "true" && a.tabindex === "-1") || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(a.style || "");
   const extCss = css; let inlineCss = "";
   tags.filter(t => t.name === "style" && !t.close && t.content).forEach(t => { inlineCss += "\n" + t.content; });
   css = extCss + "\n" + inlineCss;
@@ -345,32 +356,35 @@ export function lintDesign(args = {}) {
   const external = cssRules(extCss).filter(r => /^(:root|html|body|\*)/.test(r.sel) || applies(r.sel));
   const rules = [...external, ...cssRules(inlineCss + "\n" + styleAttrs)];
   const vars = {}; rules.forEach(r => { for (const k in r.decl) if (k.startsWith("--")) vars[k] = vars[k] ?? r.decl[k]; });
+  // A variable that is not set on :root and has several values (component variants) cannot be resolved from the source alone.
+  const rootVars = new Set(), values = {}; rules.forEach(r => { for (const k in r.decl) if (k.startsWith("--")) { if (/^(:root|html|body)$/.test(r.sel)) rootVars.add(k); (values[k] ??= new Set()).add(r.decl[k]); } });
+  const unsure = v => [...String(v || "").matchAll(/var\(\s*(--[\w-]+)\s*(,)?/g)].some(m => !rootVars.has(m[1]) && (m[2] || (values[m[1]]?.size || 0) > 1));
 
   // --- accessibility: structure
   const isDoc = /<html[\s>]/i.test(html);
   if (isDoc) {
     const h = tags.find(t => t.name === "html" && !t.close);
-    if (h && !h.attrs.lang) add("error", "html-lang", "<html> has no lang attribute.", 'Add lang="en" (or the page language).', lineOf(src, h.i));
+    if (h && !h.attrs.lang) add("error", "html-lang", "<html> has no lang attribute.", 'Add lang="en" (or the page language).', at(h.i));
     if (!tags.some(t => t.name === "main")) add("warn", "landmark-main", "No <main> landmark.", "Wrap the primary content in <main>.");
     const vp = tags.find(t => t.name === "meta" && (t.attrs.name || "").toLowerCase() === "viewport");
     if (!vp) add("error", "viewport", "No viewport meta tag; the page will not be responsive on phones.", '<meta name="viewport" content="width=device-width,initial-scale=1">');
-    else if (/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(\.0)?\b/i.test(vp.attrs.content || "")) add("error", "zoom-disabled", "Viewport disables zoom.", "Remove user-scalable=no and maximum-scale=1.", lineOf(src, vp.i));
+    else if (/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(\.0)?\b/i.test(vp.attrs.content || "")) add("error", "zoom-disabled", "Viewport disables zoom.", "Remove user-scalable=no and maximum-scale=1.", at(vp.i));
     if (!tags.some(t => t.name === "title")) add("error", "title", "No <title>.", "Add a descriptive <title>.");
   }
   const heads = tags.filter(t => /^h[1-6]$/.test(t.name) && !t.close);
   const h1s = heads.filter(t => t.name === "h1");
   if (isDoc && h1s.length === 0) add("warn", "h1-missing", "No <h1> on the page.", "Give the page one <h1> that says what it is.");
-  if (h1s.length > 1) add("warn", "h1-multiple", `${h1s.length} <h1> elements.`, "Keep one <h1>; demote the others to <h2>.", lineOf(src, h1s[1].i));
-  let prev = 0; heads.forEach(t => { const lv = +t.name[1]; if (prev && lv > prev + 1) add("error", "heading-skip", `Heading jumps from h${prev} to h${lv}.`, `Use h${prev + 1}, or style a lower level to look smaller.`, lineOf(src, t.i)); prev = lv; });
+  if (h1s.length > 1) add("warn", "h1-multiple", `${h1s.length} <h1> elements.`, "Keep one <h1>; demote the others to <h2>.", at(h1s[1].i));
+  let prev = 0; heads.forEach(t => { const lv = +t.name[1]; if (prev && lv > prev + 1) add("error", "heading-skip", `Heading jumps from h${prev} to h${lv}.`, `Use h${prev + 1}, or style a lower level to look smaller.`, at(t.i)); prev = lv; });
   const hasScript = tags.some(x => x.name === "script" && !x.close);
-  heads.forEach(t => { if (!strip(textOf(src, t.i, t.name))) { if (t.attrs.id && hasScript) add("tip", "heading-empty", `Empty <${t.name} id="${t.attrs.id}">; fine if a script fills it before it is shown.`, "If no script fills it, give the heading text or remove it.", lineOf(src, t.i)); else add("error", "heading-empty", `Empty <${t.name}>.`, "Give the heading text or remove it.", lineOf(src, t.i)); } });
+  heads.forEach(t => { const inner = textOf(src, t.i, t.name); if (!strip(inner) && !named(inner) && !t.attrs["aria-label"] && !notShown(t.attrs)) { if (t.attrs.id && hasScript) add("tip", "heading-empty", `Empty <${t.name} id="${t.attrs.id}">; fine if a script fills it before it is shown.`, "If no script fills it, give the heading text or remove it.", at(t.i)); else add("error", "heading-empty", `Empty <${t.name}>.`, "Give the heading text or remove it.", at(t.i)); } });
 
   // images
   tags.filter(t => t.name === "img" && !t.close).forEach(t => {
-    if (!("alt" in t.attrs)) add("error", "img-alt", `<img src="${(t.attrs.src || "").slice(0, 60)}"> has no alt.`, 'Describe the image in alt, or alt="" if decorative.', lineOf(src, t.i));
-    if (!t.attrs.width || !t.attrs.height) add("warn", "img-size", "<img> without width and height causes layout shift.", "Add width and height attributes (CSS can still resize).", lineOf(src, t.i));
+    if (!("alt" in t.attrs)) add("error", "img-alt", `<img src="${(t.attrs.src || "").slice(0, 60)}"> has no alt.`, 'Describe the image in alt, or alt="" if decorative.', at(t.i));
+    if (!t.attrs.width || !t.attrs.height) add("warn", "img-size", "<img> without width and height causes layout shift.", "Add width and height attributes (CSS can still resize).", at(t.i));
   });
-  tags.filter(t => t.name === "svg" && !t.close).forEach(t => { if (!t.attrs["aria-hidden"] && !t.attrs["aria-label"] && !t.attrs.role) { const inner = textOf(src, t.i, "svg"); if (!/<title/i.test(inner)) add("tip", "svg-a11y", "Inline <svg> without aria-hidden or a title.", 'Decorative: aria-hidden="true". Meaningful: role="img" plus aria-label.', lineOf(src, t.i)); } });
+  tags.filter(t => t.name === "svg" && !t.close).forEach(t => { if (!t.attrs["aria-hidden"] && !t.attrs["aria-label"] && !t.attrs.role) { const inner = textOf(src, t.i, "svg"); if (!/<title/i.test(inner)) add("tip", "svg-a11y", "Inline <svg> without aria-hidden or a title.", 'Decorative: aria-hidden="true". Meaningful: role="img" plus aria-label.', at(t.i)); } });
 
   // controls
   const labelsFor = new Set(tags.filter(t => t.name === "label" && t.attrs.for).map(t => t.attrs.for));
@@ -383,21 +397,21 @@ export function lintDesign(args = {}) {
       // not rendered / not focusable: hidden attribute, aria-hidden, inline display:none or visibility:hidden (e.g. <input type=file hidden> behind a styled button)
       if ("hidden" in t.attrs || t.attrs["aria-hidden"] === "true" || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(t.attrs.style || "")) return;
       const named = t.attrs["aria-label"] || t.attrs["aria-labelledby"] || (t.attrs.id && labelsFor.has(t.attrs.id)) || openLabels.length || t.attrs.title;
-      if (!named) add("error", "input-label", `<${t.name}${t.attrs.name ? ` name="${t.attrs.name}"` : ""}> has no label${t.attrs.placeholder ? " (a placeholder is not a label)" : ""}.`, "Add <label for=id> or wrap the control in <label>.", lineOf(src, t.i));
-      if (type === "email" || /email/i.test(t.attrs.name || "")) { if (!t.attrs.autocomplete) add("tip", "autocomplete", "Email input without autocomplete.", 'autocomplete="email".', lineOf(src, t.i)); }
+      if (!named) add("error", "input-label", `<${t.name}${t.attrs.name ? ` name="${t.attrs.name}"` : ""}> has no label${t.attrs.placeholder ? " (a placeholder is not a label)" : ""}.`, "Add <label for=id> or wrap the control in <label>.", at(t.i));
+      if (type === "email" || /email/i.test(t.attrs.name || "")) { if (!t.attrs.autocomplete) add("tip", "autocomplete", "Email input without autocomplete.", 'autocomplete="email".', at(t.i)); }
     }
   });
   tags.filter(t => (t.name === "button" || (t.name === "a" && ("href" in t.attrs || t.attrs.role === "button" || t.attrs.onclick))) && !t.close).forEach(t => { // <a id=x></a> without href is an anchor target, not a link
     const inner = textOf(src, t.i, t.name); const txt = strip(inner);
-    const hasAlt = /<img[^>]+alt="[^"]+"/i.test(inner) || /aria-label=/i.test(inner);
-    if (!txt && !t.attrs["aria-label"] && !t.attrs["aria-labelledby"] && !t.attrs.title && !hasAlt) add("error", t.name === "a" ? "link-name" : "button-name", `<${t.name}> has no accessible name (icon only?).`, "Add visible text or aria-label.", lineOf(src, t.i));
-    if (t.name === "a" && !("href" in t.attrs) && (t.attrs.onclick || t.attrs.role === "button")) add("error", "link-as-button", "<a> without href used as a button.", "Use <button type=button> for actions.", lineOf(src, t.i));
-    if (t.name === "a" && /^\s*(click here|here|read more|learn more|more)\s*$/i.test(txt)) add("warn", "link-text", `Vague link text "${txt}".`, "Say where the link goes, e.g. 'Read the pricing guide'.", lineOf(src, t.i));
-    if (/(→|->|»)\s*$/.test(txt)) add("tip", "arrow-cta", `"${txt}" ends with an arrow.`, "Drop the decorative arrow; a clear verb is enough.", lineOf(src, t.i));
+    const hasAlt = named(inner) || notShown(t.attrs) || t.attrs.class === "hidden";
+    if (!txt && !t.attrs["aria-label"] && !t.attrs["aria-labelledby"] && !t.attrs.title && !hasAlt) add("error", t.name === "a" ? "link-name" : "button-name", `<${t.name}> has no accessible name (icon only?).`, "Add visible text or aria-label.", at(t.i));
+    if (t.name === "a" && !("href" in t.attrs) && (t.attrs.onclick || t.attrs.role === "button")) add("error", "link-as-button", "<a> without href used as a button.", "Use <button type=button> for actions.", at(t.i));
+    if (t.name === "a" && /^\s*(click here|here|read more|learn more|more)\s*$/i.test(txt)) add("warn", "link-text", `Vague link text "${txt}".`, "Say where the link goes, e.g. 'Read the pricing guide'.", at(t.i));
+    if (/(→|->|»)\s*$/.test(txt)) add("tip", "arrow-cta", `"${txt}" ends with an arrow.`, "Drop the decorative arrow; a clear verb is enough.", at(t.i));
   });
-  tags.filter(t => ["div", "span", "li", "p", "img"].includes(t.name) && !t.close && t.attrs.onclick).forEach(t => add("error", "click-non-button", `<${t.name} onclick> is not keyboard accessible.`, "Use <button> (actions) or <a href> (navigation).", lineOf(src, t.i)));
-  tags.filter(t => !t.close && t.attrs.tabindex && +t.attrs.tabindex > 0).forEach(t => add("warn", "tabindex-positive", `tabindex="${t.attrs.tabindex}" breaks the natural tab order.`, 'Use tabindex="0" or rely on DOM order.', lineOf(src, t.i)));
-  tags.filter(t => (t.name === "video" || t.name === "audio") && !t.close && "autoplay" in t.attrs && !("muted" in t.attrs)).forEach(t => add("error", "autoplay-sound", "Media autoplays with sound.", "Add muted, or do not autoplay.", lineOf(src, t.i)));
+  tags.filter(t => ["div", "span", "li", "p", "img"].includes(t.name) && !t.close && t.attrs.onclick).forEach(t => add("error", "click-non-button", `<${t.name} onclick> is not keyboard accessible.`, "Use <button> (actions) or <a href> (navigation).", at(t.i)));
+  tags.filter(t => !t.close && t.attrs.tabindex && +t.attrs.tabindex > 0).forEach(t => add("warn", "tabindex-positive", `tabindex="${t.attrs.tabindex}" breaks the natural tab order.`, 'Use tabindex="0" or rely on DOM order.', at(t.i)));
+  tags.filter(t => (t.name === "video" || t.name === "audio") && !t.close && "autoplay" in t.attrs && !("muted" in t.attrs)).forEach(t => add("error", "autoplay-sound", "Media autoplays with sound.", "Add muted, or do not autoplay.", at(t.i)));
   const ids = {}; tags.forEach(t => { if (!t.close && t.attrs.id) ids[t.attrs.id] = (ids[t.attrs.id] || 0) + 1; });
   Object.entries(ids).filter(([, n]) => n > 1).forEach(([id, n]) => add("error", "duplicate-id", `id="${id}" is used ${n} times.`, "Ids must be unique (labels and ARIA rely on them)."));
 
@@ -430,7 +444,7 @@ export function lintDesign(args = {}) {
     const overlayOnUnknown = bg && bg.a != null && bg.a < 1 && ext(bg) !== 0 && ext(bg) === ext(fg);
     const translucent = !!(bg && bg.a != null && bg.a < 1);
     if (translucent) bg = blend(bg, pageBg);
-    if (fg && bg && !overlayOnUnknown) { const cr = contrast(fg, bg); if (cr < 4.5) add(cr < 3 && !translucent ? "error" : "warn", "contrast", `"${r.sel.slice(0, 60)}": text ${toHex(fg)} on ${toHex(bg)} is ${cr.toFixed(2)}:1 (needs 4.5:1 for normal text)${translucent ? "; the background is translucent, so this assumes it sits on the page background: check the real parent in a browser" : ""}.`, `Use ${fixForeground(fg, bg, 4.6)} for the text, or 3:1 only if the text is large (24px+).`, null); }
+    if (fg && bg && !overlayOnUnknown && !/:disabled|[(aria-)?disabled/.test(r.sel)) { const cr = contrast(fg, bg); if (cr < 4.5) { const guess = unsure(ed.color) || unsure(ed["background-color"] || ed.background); add(cr < 3 && !translucent && !guess && cr >= 1.1 && !/::?(-moz-)?selection/.test(r.sel) ? "error" : "warn", "contrast", `"${r.sel.slice(0, 60)}": text ${toHex(fg)} on ${toHex(bg)} is ${cr.toFixed(2)}:1 (needs 4.5:1 for normal text)${translucent ? "; the background is translucent, so this assumes it sits on the page background: check the real parent in a browser" : ""}${guess ? "; a color comes from a variable with several values, so check it in a browser" : ""}${cr < 1.1 ? "; text and background are the same color, usually another rule changes one of them" : ""}.`, `Use ${fixForeground(fg, bg, 4.6)} for the text, or 3:1 only if the text is large (24px+).`, null); } }
   });
   // token pair contrast (--ink/--muted only warn: on dark themes --ink is often the page colour, not text): --*text*/--*muted*/--*ink* vs --*bg*/--*surface*/--*paper* within the same rule (theme blocks)
   rules.forEach(r => {
@@ -438,9 +452,10 @@ export function lintDesign(args = {}) {
     const bgRef = firstColor(resolveVars(r.decl[keys.find(k => /^--(color-)?(bg|background|surface|paper)$/.test(k))] || "", vars)); const fgK = keys.filter(k => /^--(color-)?(text|ink|fg|foreground|text-muted|muted-foreground)$/.test(k) || (/^--(color-)?muted$/.test(k) && bgRef && (() => { const c = firstColor(resolveVars(r.decl[k], vars)); return c && contrast(c, bgRef) >= 2; })())), bgK = keys.filter(k => /^--(color-)?(bg|background|surface|paper|well|raised|card)$/.test(k));
     fgK.forEach(f => bgK.forEach(b => { const fc = firstColor(resolveVars(r.decl[f], vars)), bc = firstColor(resolveVars(r.decl[b], vars)); if (fc && bc) { const cr = contrast(fc, bc); if (cr < 4.5) add(/^--(color-)?(text|fg|foreground|text-muted|muted-foreground)$/.test(f) ? "error" : "warn", "token-contrast", `Theme "${r.sel.slice(0, 40)}": ${f} on ${b} is ${cr.toFixed(2)}:1.`, `Set ${f} to ${fixForeground(fc, bc, 4.6)}.`); } }));
   });
-  if (outlineNone && !focusVisible) add("error", "focus-removed", "outline is removed and no :focus-visible style replaces it.", ":focus-visible{outline:2px solid <brand>;outline-offset:2px}");
-  if (!focusVisible && tags.some(t => ["button", "a", "input"].includes(t.name))) add("warn", "focus-style", "No :focus-visible style; keyboard users rely on the browser default.", "Add a visible :focus-visible ring that matches the design.");
-  if (!/prefers-reduced-motion/.test(css) && /(animation\s*:|@keyframes|transition\s*:)/.test(css)) add("warn", "reduced-motion", "Animations or transitions without a prefers-reduced-motion rule.", "@media (prefers-reduced-motion: reduce){ ... }");
+  const partial = !!args.partial_css;
+  if (outlineNone && !focusVisible) add(partial ? "tip" : "error", "focus-removed", partial ? "outline is removed, and no :focus-visible style was found in the stylesheets checked (not all were read)." : "outline is removed and no :focus-visible style replaces it.", ":focus-visible{outline:2px solid <brand>;outline-offset:2px}");
+  if (!partial && !focusVisible && tags.some(t => ["button", "a", "input"].includes(t.name))) add("warn", "focus-style", "No :focus-visible style; keyboard users rely on the browser default.", "Add a visible :focus-visible ring that matches the design.");
+  if (!partial && !/prefers-reduced-motion/.test(css) && /(animation\s*:|@keyframes|transition\s*:)/.test(css)) add("warn", "reduced-motion", "Animations or transitions without a prefers-reduced-motion rule.", "@media (prefers-reduced-motion: reduce){ ... }");
   if (tiny) add("warn", "tiny-text", `${tiny} rule(s) set text below 12px.`, "Keep text at 12px or more (14px+ for anything people must read).");
   if (transAll) add("warn", "transition-all", `transition: all used ${transAll}x.`, "List the properties (opacity, transform, color).");
   if (vwFont) add("warn", "vw-font", "font-size in vw without clamp(): text will not respect zoom and gets tiny on phones.", "Use fixed px/rem steps with a breakpoint, or clamp(min, vw, max).");

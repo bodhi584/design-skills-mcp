@@ -43,6 +43,20 @@ const G=lintDesign({html:fs.readFileSync(new URL('./good.html',import.meta.url),
   const c=R.findings.filter(f=>f.rule==='contrast'); ok(!c.some(f=>/"\.btn"/.test(f.message)), 'rule overridden by a more specific selector is skipped'); ok(!c.some(f=>/"\.k"/.test(f.message)&&/ff5c8a/.test(f.message)), 'rule overridden by a later identical selector is skipped'); }
 { const R=lintDesign({html:'<!doctype html><html lang="en"><head><title>t</title><style>body{background:#fff}a{color:#bbbbbb;background:#fff}.foot a{color:#111}</style></head><body><main><h1>x</h1></main></body></html>'});
   ok(R.findings.some(f=>f.rule==='contrast'&&/"a"/.test(f.message)), 'a descendant rule (.foot a) does not override the global a'); }
+// false positives found on real public pages (2026-12-07)
+{ const doc=(b,s='')=>'<!doctype html><html lang="en"><head><title>t</title><meta name="viewport" content="width=device-width"><style>body{background:#fff}'+s+'</style></head><body><main>'+b+'</main></body></html>';
+  const errs=(html,extra={})=>lintDesign({html,...extra}).findings.filter(f=>f.severity==='error').map(f=>f.rule);
+  ok(!errs(doc('<h1><a href=/><img src=a.svg alt=Acme></a></h1>')).length, 'heading and link named by an unquoted alt: '+errs(doc('<h1><a href=/><img src=a.svg alt=Acme></a></h1>')));
+  ok(!errs(doc('<h1>x</h1><a href="/p" aria-hidden="true" tabindex="-1"></a>')).length, 'link hidden from everyone is not unnamed');
+  ok(errs(doc('<h1>x</h1><a href="/p"><img src=a.png alt=""></a>')).includes('link-name'), 'image link with empty alt still caught');
+  ok(!errs(doc('<h1>x</h1>','.l{color:var(--c,#007b83);background:var(--b,#3740ff)}')).includes('contrast'), 'variant variable colors are not an error');
+  ok(errs(doc('<h1>x</h1>',':root{--c:#bbb}.l{color:var(--c);background:#fff}')).includes('contrast'), ':root variable colors still an error');
+  ok(!lintDesign({html:doc('<h1>x</h1>','.b:disabled{color:#888;background:#ddd}')}).findings.some(f=>f.rule==='contrast'), 'disabled controls are exempt');
+  ok(!errs(doc('<h1>x</h1>','.w{color:#fff;background:#fff}')).includes('contrast'), 'same color on same color is not an error');
+  ok(!errs(doc('<h1>x</h1>','::selection{color:#111;background:#555}')).includes('contrast'), 'selection colors are not an error');
+  ok(!errs(doc('<h1>x</h1>','a{outline:none}'),{partial_css:true}).includes('focus-removed') && errs(doc('<h1>x</h1>','a{outline:none}')).includes('focus-removed'), 'focus-removed needs all stylesheets');
+  const big=lintDesign({html:doc('<h1>x</h1>'+('<svg><path d="'+'M1 1'.repeat(3000)+'"/></svg>\n').repeat(40)+'<input name="q">')});
+  ok(!big.error && big.findings.some(f=>f.rule==='input-label' && /name="q"/.test(f.element) && f.lines[0]>40), 'big page of inline SVG is linted, with element and line: '+(big.error||JSON.stringify(big.findings.find(f=>f.rule==='input-label')))); }
 // worker.js carries its own copy of lintDesign (it is deployed as a single file): both copies must match
 { const seg=s=>{const a=s.indexOf('function lintDesign'); return s.slice(a, s.indexOf('\n}\n',a)+3);};
   ok(seg(fs.readFileSync(new URL('../src/design.js',import.meta.url),'utf8'))===seg(fs.readFileSync(new URL('../src/worker.js',import.meta.url),'utf8')), 'lintDesign in worker.js matches design.js'); }
