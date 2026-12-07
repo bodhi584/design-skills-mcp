@@ -30,5 +30,7 @@ const page = `<html><head><title>Install guide</title><meta name="description" c
 const p = lintArticle({ html: page });
 ok(p.stats.images === 0 && p.stats.internal_links === 0 && rules(p).includes('no-images'), 'page chrome ignored ' + JSON.stringify(p.stats));
 ok(lintArticle({ markdown: 'hi' }).error && lintArticle({}).error, 'empty input rejected');
+const claims = lintArticle({ markdown: '# Speed\n\n' + 'You save 40 minutes and 70% of the cost with 3 clicks on 12 pages and 9 sites. '.repeat(6) });
+ok(rules(claims).includes('numbers-unsourced') && !rules(g).includes('numbers-unsourced'), 'unsourced numbers');
 console.log(`writing pass ${pass} fail ${fail}`);
 if (fail) process.exitCode = 1;

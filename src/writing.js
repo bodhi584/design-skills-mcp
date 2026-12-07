@@ -10,7 +10,7 @@ const list = v => (Array.isArray(v) ? v : String(v || "").split(/[,\n;，；]/))
 const TYPES = {
   "how-to": { re: /\bhow to\b|\binstall\b|\bset ?up\b|\bguide\b|\btutorial\b|\bworks?\b|怎么|如何|教程|安装/,
     titles: ["How to {k}: {result} in {n} steps", "{k}: what the button/step actually does", "{k} without {pain}"],
-    hooks: ["answer", "problem", "result"],
+    hooks: ["question", "answer", "result"],
     outline: [["The short answer", "2-3 sentences a reader could copy: what to do and what they get.", "The finished result"], ["{k}: step by step", "Numbered steps. Say where to click, how long it takes and what you should see.", "One screenshot per step that matters"], ["What happens behind it", "The file, request or setting involved, shown not described.", "The real file or dialog"], ["When it goes wrong", "Failures you actually hit, with the message and the fix.", "The error as it appeared"], ["{k} compared with doing it by hand", "A table: time, steps, risk, what you control.", null]] },
   "case-study": { re: /\bwe\b|\bour\b|case study|redesign|rebuilt|rewrote|experiment|results?\b|实测|改版|复盘|我们/,
     titles: ["We {did} with {k}: what changed", "{k} on a real {thing}: before and after", "What {k} found that {other} missed"],
@@ -22,10 +22,11 @@ const TYPES = {
     outline: [["Which one to pick", "The verdict first, by reader type.", null], ["{k} comparison table", "Your own measured rows, with the test date.", null], ["How we tested", "Same input for each, versions, date.", "The test input"], ["Each option: output and limits", "The real output of each, one good and one bad point.", "One output per option"], ["Who should not use any of these", "Honest limits.", null]] },
   explainer: { re: /./,
     titles: ["What is {k}? Answer, example, limits", "{k} explained with a real example", "{k}: what it does and when to skip it"],
-    hooks: ["answer", "problem", "surprise"],
+    hooks: ["answer", "question", "surprise"],
     outline: [["What {k} is", "One-sentence definition, then one concrete example.", "The thing itself"], ["{k} in use", "A real run with input and output.", "Screenshot of the run"], ["When to use it, when not", "A short table.", null], ["How to try it", "The shortest path, with a link to your tool.", "The first screen of your tool"]] },
 };
 const HOOKS = {
+  question: ["Open on the pain-point question, then answer it", "Tired of [the specific chore or failure]? [The fix], and here is what we saw when we tried it."],
   result: ["Open on the outcome", "Our {thing} went from [before number] to [after number] after [one action]. Here is exactly what we changed."],
   problem: ["Open on the reader's moment", "You [did the obvious thing] and got [the specific bad result]. That is the step this article removes."],
   surprise: ["Open on what contradicts expectation", "[Tool or habit] said everything was fine: [score]. Then we found [the thing it missed]."],
@@ -58,10 +59,10 @@ export function writingDirection(args = {}) {
     first_screen: ["Hook in the first sentence: a result, a moment or the answer. No greeting, no 'in this article', no summary box before it.", "The answer within the first three sentences, with a specific fact.", "One image of the real thing before the first scroll ends.", args.product_url ? `A link to ${args.product_url} right after the first paragraph.` : "If you have a tool page for this, link it right after the first paragraph."],
     outline,
     faq: [`What does ${k} actually do?`, `Is ${k} free?`, `${k}: what can go wrong?`],
-    image_plan: { minimum: 3, items: outline.filter(o => o.image).map(o => ({ under: o.h2, show: o.image })), rules: ["Your own screenshots or outputs, not stock art or generated decoration.", "Crop to the thing being discussed so it is readable on a 390px screen.", "alt says what the image shows; a caption says what to notice."] },
+    image_plan: { minimum: 3, items: outline.filter(o => o.image).map(o => ({ under: o.h2, show: o.image })), rules: ["At least two are your own dated screenshots or results.", "Your own screenshots or outputs, not stock art or generated decoration.", "Crop to the thing being discussed so it is readable on a 390px screen.", "alt says what the image shows; a caption says what to notice."] },
     keyword_plan: { primary: k, secondary: keywords.slice(1), rules: ["Primary keyword in the title, the H1 and the first 100 words.", "Each secondary keyword gets the H2, FAQ question or paragraph that really answers it.", "No phrase more than about once per 150 words."] },
     internal_link_plan: links.length ? links.map((l, i) => ({ url: l.url, anchor: l.title || "(the page's main keyword)", place: i === 0 ? "after the first paragraph" : outline[Math.min(i, outline.length - 1)].h2 })) : "Link 3 or more related pages of your own from inside sentences, with the target's keyword as anchor text. Pass internal_links to get placements.",
-    structure_rules: ["Short paragraphs (1-3 sentences). Something to look at (image, table, list, code) at least every 250 words.", "At least one table or numbered list.", "Show the update date and who tested it.", "End on what the reader should do next, not on a summary."],
+    structure_rules: ["Short paragraphs (1-3 sentences). Something to look at (image, table, list, code) at least every 250 words.", "At least one table or numbered list.", "Show the update date and who tested it.", "Every number says where it comes from: how and when you measured it, or a linked source.", "Write like a friendly blogger, prove like a researcher: plain words, each term explained the first time.", "Show it (screenshot, real output, real file) instead of describing it.", "End on what the reader should do next, not on a summary."],
     avoid: ["Inventing numbers, users or quotes", "Claiming a test you did not run", "Opening with 'In today's fast-paced world' or 'In this article we will'", "Headings like 'Introduction', 'Conclusion', 'How it works'", "'It's not just X, it's Y', 'delve', 'seamless', 'game-changer'", "Rewriting other people's pages"],
     next_steps: ["Gather what evidence_needed lists, then write to the outline.", "Run lint_article on the draft (markdown or HTML, with the same keywords) and fix every error.", "Read it aloud once; cut every sentence a reader would skip."],
   };
@@ -154,6 +155,8 @@ export function lintArticle(args = {}) {
   if (!evidenceHits) add("error", "no-first-hand", "Nothing shows the author did or measured anything.", "Add what you ran, when, and what you saw. If you did not test it, do not publish it as a review.");
   const numbers = (all.match(/\b\d+(?:\.\d+)?(?:%|px|s\b|ms|x\b| of | to |:\d)?/g) || []).filter(n => !/^20\d\d$/.test(n.trim())).length;
   if (numbers < 3) add("warn", "few-numbers", "Almost no concrete numbers.", "Give the measured values: time, price, score, size, count.");
+  const outside = links.filter(u => /^https?:/i.test(u) && !internal.includes(u)).length;
+  if (numbers >= 5 && !outside && !/\b(measured|tested|counted|timed|source|according to|we (?:ran|checked))\b|实测|来源|据/i.test(all)) add("warn", "numbers-unsourced", "Numbers are given with no source and no word on how they were measured.", "Say how and when you measured each one, or link where it comes from.");
   if (!/\b20\d\d-\d\d-\d\d\b|\b(updated|published|tested)\b[^.]{0,30}\b20\d\d\b|20\d\d\s*年/i.test(all + " " + head)) add("warn", "no-date", "No visible date.", "Show when it was tested or updated.");
 
   // --- structure
