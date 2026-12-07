@@ -103,7 +103,9 @@ export function lintArticle(args = {}) {
   if (html.length > 800000) html = html.slice(0, 800000);
   const F = []; const add = (severity, rule, message, fix) => F.push({ severity, rule, message, fix });
   const head = (html.match(/<head\b[\s\S]*?<\/head>/i) || [""])[0];
-  let body = (html.match(/<article\b[\s\S]*<\/article>/i) || html.match(/<main\b[\s\S]*<\/main>/i) || [html.replace(head, "")])[0];
+  // several <article> elements are usually cards, so the page text is <main>
+  const oneArticle = (html.match(/<article\b/gi) || []).length === 1;
+  let body = ((oneArticle && html.match(/<article\b[\s\S]*<\/article>/i)) ||html.match(/<main\b[\s\S]*<\/main>/i) || [html.replace(head, "")])[0];
   body = body.replace(/<(script|style|nav|footer|aside|form)\b[\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ");
   const all = text(body), total = units(all);
   if (total < 50) return { error: "Found almost no article text. Pass the article itself as markdown or HTML." };
