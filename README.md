@@ -17,7 +17,7 @@ The verdicts, test notes and safety reviews come from [antigravityskills.org](ht
 
 | Tool | What it returns |
 |---|---|
-| `design_direction` | Light and dark color tokens (all AA-checked), a font pair, radius and spacing as CSS variables, and patterns to avoid, from a one-line brief. |
+| `design_direction` | From a one-line brief (English, German or Chinese): the product type, light and dark color tokens (AA-checked), fonts (or keeps yours), layout, ordered page sections, the 390px first screen, key components, what to avoid, starter CSS and two alternative variants. |
 | `lint_design` | A 0 to 100 score and findings with fixes for one page (`url`, or `html` + `css`): labels, alt text, contrast incl. theme tokens, heading skips, focus, zoom, fonts, colors and common generated-page patterns. |
 | `lint_batch` | `lint_design` for up to 40 URLs in one call, with a summary (average and median score, total errors, most common rules). Pass the previous `pages` as `baseline` to get new and fixed errors per page and `no_new_errors`. |
 | `lint_compare` | Two versions of a page (`before` / `after`, each a `url` or `html`): score change, new findings, gone findings, `no_new_errors`. |
